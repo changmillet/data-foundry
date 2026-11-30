@@ -86,9 +86,9 @@ test("CI aggregation requires all host-specific receipts and rejects cross-platf
       },
     })),
   );
-  assert.equal(rows.length, 32);
+  assert.equal(rows.length, 23);
   assert.equal(rows.at(-1)?.platform, "win32-x64");
-  assert.equal(rows.at(-1)?.index, 14);
+  assert.equal(rows.at(-1)?.index, 11);
   verifyFoundryTestShards(rows, source, plan);
   assert.throws(() => verifyFoundryTestShards(rows.slice(0, -1), source, plan), /Incomplete/);
   const duplicate = structuredClone(rows);
@@ -97,7 +97,7 @@ test("CI aggregation requires all host-specific receipts and rejects cross-platf
   const foreign = structuredClone(rows);
   foreign[foreign.length - 1].platform = "linux-x64";
   foreign[foreign.length - 1].index = 1;
-  foreign[foreign.length - 1].total = 8;
+  foreign[foreign.length - 1].total = 4;
   assert.throws(() => verifyFoundryTestShards(foreign, source, plan), /differs/);
   const undeclared = structuredClone(rows);
   undeclared[0].index = 10;
@@ -106,7 +106,7 @@ test("CI aggregation requires all host-specific receipts and rejects cross-platf
   stale[0].plan_sha256 = "f".repeat(64);
   assert.throws(() => verifyFoundryTestShards(stale, source, plan), /differs/);
   const linuxOnly = rows.filter((row) => row.platform === "linux-x64");
-  assert.equal(linuxOnly.length, 8);
+  assert.equal(linuxOnly.length, 4);
   const fastSummary = verifyFoundryTestShards(linuxOnly, source, plan, ["linux-x64"]);
   assert.deepEqual(Object.keys(fastSummary.platforms), ["linux-x64"]);
   assert.throws(

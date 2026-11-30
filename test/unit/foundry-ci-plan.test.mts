@@ -125,11 +125,11 @@ test("measured deadline envelope rejects eight/nine shards and keeps all files w
     planFoundryTestShards(
       inventory,
       activeDurations,
-      14,
+      11,
       loadFoundryWindowsExecutionInput(root, inventory, profile.windows_execution),
     ).shards,
   );
-  assert.equal(windows.length, 14);
+  assert.equal(windows.length, 11);
   assert.ok(windows.every((shard) => fitsWindowsBudget(shard.estimatedWallSeconds)));
   assert.deepEqual(windows.flatMap((shard) => shard.files).sort(), inventory);
   assert.equal(new Set(windows.flatMap((shard) => shard.files)).size, inventory.length);
@@ -420,18 +420,18 @@ test("version gate never admits dependency changes, mixed source or changed docu
 test("host-specific shard matrix covers every file once on each supported platform", () => {
   const plan = loadFoundryTestPlan(path.resolve(import.meta.dirname, "../.."));
   const matrix = foundryCiTestMatrix(plan).include;
-  const counts = { "linux-x64": 8, "linux-arm64": 4, "darwin-arm64": 6, "win32-x64": 14 };
-  assert.equal(matrix.length, 32);
+  const counts = { "linux-x64": 4, "linux-arm64": 4, "darwin-arm64": 4, "win32-x64": 11 };
+  assert.equal(matrix.length, 23);
   assert.deepEqual(
-    matrix.slice(0, 14).map(({ platform }) => platform),
-    Array(14).fill("win32-x64"),
+    matrix.slice(0, 11).map(({ platform }) => platform),
+    Array(11).fill("win32-x64"),
   );
   assert.deepEqual(
-    matrix.slice(14, 20).map(({ platform }) => platform),
-    Array(6).fill("darwin-arm64"),
+    matrix.slice(11, 15).map(({ platform }) => platform),
+    Array(4).fill("darwin-arm64"),
   );
   const fastMatrix = foundryCiTestMatrix(plan, ["linux-x64"]).include;
-  assert.equal(fastMatrix.length, 8);
+  assert.equal(fastMatrix.length, 4);
   assert.ok(fastMatrix.every((row) => row.platform === "linux-x64" && row.os === "ubuntu-latest"));
   assert.throws(() => foundryCiTestMatrix(plan, []), /at least one platform/);
   assert.throws(() => foundryCiTestMatrix(plan, ["darwin-x64"]), /Unsupported/);
@@ -547,9 +547,9 @@ test("Windows isolates both retained deadline suites and balances the remaining 
       .map((file) => [file, allDurations[file]]),
   );
   for (const [platform, count] of [
-    ["linux-x64", 8],
+    ["linux-x64", 4],
     ["linux-arm64", 4],
-    ["darwin-arm64", 6],
+    ["darwin-arm64", 4],
   ] as const)
     assert.deepEqual(
       foundryPlatformTestShards(plan, platform),
