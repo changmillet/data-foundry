@@ -46,8 +46,8 @@ policy:
   require_dry_run_before_remote_write: true
   required_multilang_english_before_write: true
   preserve_source_language_variants: true
-lastReviewedAt: 2026-11-28
-lastReviewedCommit: 553994e1125690ff9dc95158efd0a4cb2e768b4b
+lastReviewedAt: 2026-11-30
+lastReviewedCommit: 2d505bc13df1f0de487f4f6ec7aa4172c1e010d5
 lastReviewedNote: "Foundry #306: retired completed JS-to-TS wave migration scaffolding tests in favor of zero-javascript-ratchet and toolchain-contract, and added stat-guarded immutable component digest caching; task order, gate sequence and runtime skill policy remain unchanged."
 ---
 
