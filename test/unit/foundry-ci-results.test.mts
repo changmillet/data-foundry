@@ -86,7 +86,7 @@ test("CI aggregation requires all host-specific receipts and rejects cross-platf
       },
     })),
   );
-  assert.equal(rows.length, 24);
+  assert.equal(rows.length, 23);
   assert.equal(rows.at(-1)?.platform, "win32-x64");
   assert.equal(rows.at(-1)?.index, 11);
   verifyFoundryTestShards(rows, source, plan);

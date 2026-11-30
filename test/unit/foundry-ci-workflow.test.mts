@@ -229,7 +229,7 @@ test("full CI runs all platforms with independent tests and native qualification
     [...foundryCiPlatforms].sort(),
   );
   assert.deepEqual(nativeHosts.map((host) => host.platform).sort(), [...foundryCiPlatforms].sort());
-  assert.equal(testHosts.length, 24);
+  assert.equal(testHosts.length, 23);
   assert.match(String(native.if), /mode == 'full'/u);
   assert.match(String(native.if), /needs\.build-package\.result == 'success'/u);
   assert.ok(Array.isArray(native.needs));

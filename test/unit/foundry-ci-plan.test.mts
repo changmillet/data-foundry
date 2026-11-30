@@ -420,15 +420,15 @@ test("version gate never admits dependency changes, mixed source or changed docu
 test("host-specific shard matrix covers every file once on each supported platform", () => {
   const plan = loadFoundryTestPlan(path.resolve(import.meta.dirname, "../.."));
   const matrix = foundryCiTestMatrix(plan).include;
-  const counts = { "linux-x64": 4, "linux-arm64": 4, "darwin-arm64": 5, "win32-x64": 11 };
-  assert.equal(matrix.length, 24);
+  const counts = { "linux-x64": 4, "linux-arm64": 4, "darwin-arm64": 4, "win32-x64": 11 };
+  assert.equal(matrix.length, 23);
   assert.deepEqual(
     matrix.slice(0, 11).map(({ platform }) => platform),
     Array(11).fill("win32-x64"),
   );
   assert.deepEqual(
-    matrix.slice(11, 16).map(({ platform }) => platform),
-    Array(5).fill("darwin-arm64"),
+    matrix.slice(11, 15).map(({ platform }) => platform),
+    Array(4).fill("darwin-arm64"),
   );
   const fastMatrix = foundryCiTestMatrix(plan, ["linux-x64"]).include;
   assert.equal(fastMatrix.length, 4);
@@ -549,7 +549,7 @@ test("Windows isolates both retained deadline suites and balances the remaining 
   for (const [platform, count] of [
     ["linux-x64", 4],
     ["linux-arm64", 4],
-    ["darwin-arm64", 5],
+    ["darwin-arm64", 4],
   ] as const)
     assert.deepEqual(
       foundryPlatformTestShards(plan, platform),
