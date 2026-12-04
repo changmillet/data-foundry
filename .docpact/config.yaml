@@ -1,8 +1,8 @@
 version: 1
 layout: repo
-lastReviewedAt: "2026-11-27"
-lastReviewedCommit: "921ac4898dc62873e5abf84e6435aa32ce907bff"
-lastReviewedNote: "Foundry #278: reviewed version-only 0.1.18 projections and unchanged native release, ownership and documentation requirements."
+lastReviewedAt: "2026-12-04"
+lastReviewedCommit: "6d2e43b97680e2d5422939e2f0c03e46deb51850"
+lastReviewedNote: "Foundry #338: added docs/bafu-fusion-runbook.md to docInventory and foundry-import-profile-contract triggers for the scoped 2026-12-04 BAFU fusion SQL-lane exception; general governance rules remain unchanged."
 
 catalog:
   repos:
@@ -223,6 +223,7 @@ docInventory:
     - docs/agent-harness-cli-comparison.md
     - docs/data-governance-loop.md
     - docs/symphony-adaptation.md
+    - docs/bafu-fusion-runbook.md
     - docs/archive/delivery-review-history.md
     - specs/data-foundry-service.md
     - specs/workspace-capability-adapters.md
@@ -382,6 +383,8 @@ rules:
         kind: import-profile-doc
       - path: docs/bafu-import-runbook.md
         kind: bafu-import-runbook
+      - path: docs/bafu-fusion-runbook.md
+        kind: bafu-fusion-runbook
     requiredDocs:
       - path: specs/import-profiles.json
         mode: must_exist

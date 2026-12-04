@@ -29,8 +29,8 @@ checkPaths:
   - specs/import-profiles.json
   - test/unit/zero-javascript-ratchet.test.mts
 lastReviewedAt: 2026-12-05
-lastReviewedCommit: 6d2e43b97680e2d5422939e2f0c03e46deb51850
-lastReviewedNote: "Foundry #306: retired completed historical JS-to-TS wave migration scaffolding tests in favor of zero-javascript-ratchet and toolchain-contract, added fast local unit/command and public smoke scripts, and introduced stat-guarded immutable component digest caching; public runtime, qualification, authorization and release boundaries remain unchanged."
+lastReviewedCommit: bb376cc17abff9fc73b73057d037214ebcdb1f11
+lastReviewedNote: "Foundry #338: reviewed BAFU fusion quality analysis task (bafu-fusion-quality-20261204) and scoped 2026-12-04 SQL-lane exception in docs/bafu-fusion-runbook.md; public runtime, qualification, authorization and release boundaries remain unchanged."
 ---
 
 # TianGong LCA Data Foundry

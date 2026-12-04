@@ -144,7 +144,7 @@ Use this order before adding code:
 4. If the change is a fast-moving external source-evidence extraction or retrieval workflow, consume it as a runtime `pnpm dlx skills@latest` dependency and record the resolved ref instead of copying it into Foundry.
 5. If the change depends on database, Edge Function, Rust tidas, SDK, or schema internals, route it to that owning repo.
 
-Bad-import cleanup and redo must be routed to `tiangong-lca dataset maintenance plan/apply/verify` plus the `$dataset-rls-maintenance` skill. Foundry may store the maintenance scope, plan, and verification reports in the task workspace, but must not own direct delete logic, service-role access, or broad current-account cleanup filters.
+Bad-import cleanup and redo must be routed to `tiangong-lca dataset maintenance plan/apply/verify` plus the `$dataset-rls-maintenance` skill. Foundry may store the maintenance scope, plan, and verification reports in the task workspace, but must not own direct delete logic, service-role access, or broad current-account cleanup filters. A task-specific, human-authorized SQL-lane exception for BAFU owner-draft fusion cleaning (`bafu-fusion-quality-20261204`, `tiangong-lca/foundry#338`, authorized `2026-12-04`) delegates SQL execution to `tiangong-lca-data-console` under `docs/bafu-fusion-runbook.md` without adding direct database write capabilities to Foundry or changing this rule for any other task.
 
 When unsure, keep the foundry implementation as a thin adapter or stub, stop at dry-run/curation, and create a follow-up task with an explicit `owner_project`.
 

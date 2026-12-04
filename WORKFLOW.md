@@ -47,8 +47,8 @@ policy:
   required_multilang_english_before_write: true
   preserve_source_language_variants: true
 lastReviewedAt: 2026-12-05
-lastReviewedCommit: 6d2e43b97680e2d5422939e2f0c03e46deb51850
-lastReviewedNote: "Foundry #306: retired completed JS-to-TS wave migration scaffolding tests in favor of zero-javascript-ratchet and toolchain-contract, and added stat-guarded immutable component digest caching; task order, gate sequence and runtime skill policy remain unchanged."
+lastReviewedCommit: bb376cc17abff9fc73b73057d037214ebcdb1f11
+lastReviewedNote: "Foundry #338: reviewed BAFU fusion quality analysis task (bafu-fusion-quality-20261204) and scoped 2026-12-04 SQL-lane exception in docs/bafu-fusion-runbook.md; general task order, gate sequence and runtime skill policy remain unchanged."
 ---
 
 You are working on a TianGong LCA data import task.

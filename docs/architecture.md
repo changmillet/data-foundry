@@ -23,8 +23,8 @@ checkPaths:
   - docs/foundry-ai-navigation.md
   - docs/foundry-command-surface.md
 lastReviewedAt: 2026-12-05
-lastReviewedCommit: 6d2e43b97680e2d5422939e2f0c03e46deb51850
-lastReviewedNote: "Foundry #306: retired completed historical JS-to-TS wave migration scaffolding tests in favor of zero-javascript-ratchet and toolchain-contract, and introduced stat-guarded immutable component digest caching; runtime architecture, qualification, authorization and release boundaries remain unchanged."
+lastReviewedCommit: bb376cc17abff9fc73b73057d037214ebcdb1f11
+lastReviewedNote: "Foundry #338: reviewed BAFU fusion quality analysis task (bafu-fusion-quality-20261204) and scoped 2026-12-04 SQL-lane exception in docs/bafu-fusion-runbook.md; runtime architecture, qualification, authorization and release boundaries remain unchanged."
 ---
 
 # Architecture
