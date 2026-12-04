@@ -979,6 +979,6 @@
     }
   ],
   "lastReviewedCommit": "6d2e43b97680e2d5422939e2f0c03e46deb51850",
-  "lastReviewedNote": "Foundry #338: registered docs/bafu-fusion-runbook.md (tracked referenced_by only) for BAFU fusion quality analysis and scoped SQL-lane exception; general workspace ledger and runtime-cache boundaries remain unchanged.",
+  "lastReviewedNote": "Foundry #338: registered docs/bafu-fusion-runbook.md (tracked referenced_by only) and ignored local .foundry/sessions/ OAuth session directory in .gitignore; general workspace ledger and runtime-cache boundaries remain unchanged.",
   "lastReviewedAt": "2026-12-05"
 }
