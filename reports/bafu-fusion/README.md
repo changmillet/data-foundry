@@ -1,6 +1,16 @@
-# BAFU Fusion Quality Analysis (`reports/bafu-fusion`)
+# BAFU Fusion & Full-Context Chinese Localization (`reports/bafu-fusion`)
 
-Read-only analysis scripts for task `bafu-fusion-quality-20261204` (`tiangong-lca/foundry#338`).
+Read-only analysis, governed cleaning, and full-context Chinese (`zh`) localization scripts for BAFU owner-draft tasks (`tiangong-lca/foundry#338` and `tiangong-lca/foundry#343`).
+
+## Localization Pipeline (`#343`, `zh_p*.py`)
+
+- `zh_p1_snapshot_and_profile.py`: Read-only snapshot (`BEGIN TRANSACTION READ ONLY`) & 100% multilingual path profiler across all 5 BAFU `st=0` tables plus referenced `st=100` assets and official `st=100` bilingual glossary corpus.
+- `zh_p2_glossary_and_rules.py`: Canonical locked TianGong/BAFU bilingual glossary, complete ISO/ecoinvent/grid geography map, deterministic `dataCollectionPeriod` & exchange-comment template recombiner, and TIDAS/hygiene field validators.
+- `zh_p2_translate_full_context.py`: Resumable SQLite-checkpointed, family-clustered full-context non-literal Chinese translation engine across sources, standalone/private flows, process auxiliary metadata, paired process+flow bundles, and non-template exchange comment prose.
+- `zh_p3_assemble_and_verify.py`: Full-graph assembler & 5-gate 100% verifier (non-`zh` byte-exact immutability, dual TIDAS schema via `tidas-toolkit` + `tidas-spec`, Workbench `content_hygiene.py`, global reference bilingual sync, and prewrite policy).
+- `zh_p3b_semantic_qa_audit.py`: Independent cross-model 100-record stratified semantic QA auditor.
+- `zh_p4_execute_zh_waves.py`: Governed Plan Revision `v3.6` SQL-lane wave executor (Console decision manifest validation, live `BEGIN ... ROLLBACK` rehearsal, full pre-image backups, 25-row pilot + readback, and `<= 25`/shard atomic execution with optimistic MD5 locking, trigger sync, and `private.command_audit_log`).
+- `zh_p5_live_verify_and_report.py`: Read-only live 8-gate post-commit verifier, 120-row stratified bit-exact readback prover, and Markdown + Excel QA report generator.
 
 ## Ownership & Boundaries
 
