@@ -959,9 +959,26 @@
       "sensitivity": "Non-sensitive module line-budget and dependency-direction contract.",
       "tracked": true,
       "notes": "Enforces default_max_lines (800), shrink-only debt/owner/semantic ceilings across src/ and devops/, zero src/ -> devops/ cross-imports, and cycle limits."
+    },
+    {
+      "id": "bafu-fusion-runbook",
+      "status": "active",
+      "classification": "task-runbook",
+      "current_path": "docs/bafu-fusion-runbook.md",
+      "previous_paths": [],
+      "owner": "tiangong-lca-data-foundry",
+      "task_id": "338",
+      "referenced_by": [
+        "docs/capability-ownership-policy.md",
+        "docs/runtime-skill-management.md",
+        "reports/bafu-fusion/README.md"
+      ],
+      "sensitivity": "Non-sensitive governance runbook; private BAFU artifacts and credentials remain in ignored local paths.",
+      "tracked": true,
+      "notes": "Records the scope-bounded 2026-12-04 human-authorized SQL-lane exception delegated to tiangong-lca-data-console for BAFU owner-draft fusion cleaning and read-only analysis rules."
     }
   ],
-  "lastReviewedCommit": "a191bd3dbe633e60ef40ab5fb6fc5e00c015fd02",
-  "lastReviewedNote": "Foundry #306: registered scripts/lib/immutable-digest-cache.ts for stat-guarded immutable component digest verification while keeping mutable task/workspace output capture and ledger storage unchanged.",
-  "lastReviewedAt": "2026-11-25"
+  "lastReviewedCommit": "6d2e43b97680e2d5422939e2f0c03e46deb51850",
+  "lastReviewedNote": "Foundry #338: registered docs/bafu-fusion-runbook.md (tracked referenced_by only) and ignored local .foundry/sessions/ OAuth session directory in .gitignore; general workspace ledger and runtime-cache boundaries remain unchanged.",
+  "lastReviewedAt": "2026-12-05"
 }

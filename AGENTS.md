@@ -33,8 +33,8 @@ checkPaths:
   - prettier.config.ts
   - tsconfig*.json
 lastReviewedAt: 2026-12-05
-lastReviewedCommit: 6d2e43b97680e2d5422939e2f0c03e46deb51850
-lastReviewedNote: "Foundry #306: added stat-guarded immutable component digest caching across package/runtime qualification, shared snapshot/archive/store test helpers, retired 41 completed JS-to-TS wave migration scaffolding tests covered by zero-javascript-ratchet and toolchain-contract, and added test:fast / test:smoke:public scripts; public runtime, qualification, authorization and release boundaries remain unchanged."
+lastReviewedCommit: bb376cc17abff9fc73b73057d037214ebcdb1f11
+lastReviewedNote: "Foundry #338: reviewed BAFU fusion quality analysis task (bafu-fusion-quality-20261204) and scoped 2026-12-04 human-authorized SQL-lane exception delegated to tiangong-lca-data-console in docs/bafu-fusion-runbook.md; public runtime, qualification, authorization and release boundaries remain unchanged."
 ---
 
 # AGENTS.md - TianGong LCA Data Foundry

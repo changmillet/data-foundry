@@ -11,6 +11,7 @@ __pycache__/
 *.pyc
 .foundry/logs/
 .foundry/account-profiles/
+.foundry/sessions/
 .foundry/workspaces/
 .foundry/state/
 .foundry/h5py-venv/
