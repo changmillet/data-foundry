@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { create } from "tar";
+import { createSync } from "tar";
 import { extractFoundryNpmTarball } from "../../devops/release/foundry-release-extract.ts";
 
 function fixture() {
@@ -19,7 +19,7 @@ function fixture() {
     root,
     archive: (files: string[]) => {
       const file = path.join(root, "fixture.tgz");
-      create({ cwd: root, file, gzip: true, sync: true, portable: true }, files);
+      createSync({ cwd: root, file, gzip: true, portable: true }, files);
       return fs.readFileSync(file);
     },
   };

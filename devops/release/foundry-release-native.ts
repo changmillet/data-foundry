@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { list } from "tar";
+import { listSync } from "tar";
 import { unzipSync } from "fflate";
 
 const maximumArchive = 256 * 1024 * 1024;
@@ -175,12 +175,11 @@ export function selectFoundryNativeFiles(
     try {
       const archive = path.join(temporary, "native.tgz");
       fs.writeFileSync(archive, bytes, { flag: "wx", mode: 0o400 });
-      list({
+      listSync({
         file: archive,
-        sync: true,
         strict: true,
         maxMetaEntrySize: 1024 * 1024,
-        onReadEntry(entry) {
+        onEntry(entry) {
           if (
             expectation.completeInventory &&
             !["File", "OldFile", "Directory"].includes(entry.type)
@@ -189,17 +188,15 @@ export function selectFoundryNativeFiles(
           if (!admit(entry.path, entry.size, entry.type === "Directory")) return;
           if (entry.type !== "File" && entry.type !== "OldFile")
             throw new Error("Selected native input must be a regular file.");
-          const chunks: Buffer[] = [];
+          const chunks: Uint8Array[] = [];
           let length = 0;
-          entry.on("data", (chunk: Buffer) => {
+          for (const chunk of entry.body) {
             length += chunk.length;
             if (length > entry.size) throw new Error("Native file body exceeds its header.");
             chunks.push(chunk);
-          });
-          entry.on("end", () => {
-            if (length !== entry.size) throw new Error("Native file body is incomplete.");
-            selected.set(entry.path, Buffer.concat(chunks, length));
-          });
+          }
+          if (length !== entry.size) throw new Error("Native file body is incomplete.");
+          selected.set(entry.path, Buffer.concat(chunks, length));
         },
       });
     } finally {
