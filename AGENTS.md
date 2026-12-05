@@ -32,8 +32,8 @@ checkPaths:
   - .oxlintrc.json
   - prettier.config.ts
   - tsconfig*.json
-lastReviewedAt: 2026-11-30
-lastReviewedCommit: 7eed4b08bde61ea46f32c2a73470c6e201c420aa
+lastReviewedAt: 2026-12-05
+lastReviewedCommit: 6d2e43b97680e2d5422939e2f0c03e46deb51850
 lastReviewedNote: "Foundry #306: added stat-guarded immutable component digest caching across package/runtime qualification, shared snapshot/archive/store test helpers, retired 41 completed JS-to-TS wave migration scaffolding tests covered by zero-javascript-ratchet and toolchain-contract, and added test:fast / test:smoke:public scripts; public runtime, qualification, authorization and release boundaries remain unchanged."
 ---
 

@@ -22,8 +22,8 @@ checkPaths:
   - docs/orchestration-module-contract.md
   - docs/foundry-ai-navigation.md
   - docs/foundry-command-surface.md
-lastReviewedAt: 2026-11-30
-lastReviewedCommit: 2d505bc13df1f0de487f4f6ec7aa4172c1e010d5
+lastReviewedAt: 2026-12-05
+lastReviewedCommit: 6d2e43b97680e2d5422939e2f0c03e46deb51850
 lastReviewedNote: "Foundry #306: retired completed historical JS-to-TS wave migration scaffolding tests in favor of zero-javascript-ratchet and toolchain-contract, and introduced stat-guarded immutable component digest caching; runtime architecture, qualification, authorization and release boundaries remain unchanged."
 ---
 

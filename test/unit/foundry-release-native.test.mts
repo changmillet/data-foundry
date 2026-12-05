@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { create } from "tar";
+import { createSync } from "tar";
 import { zipSync } from "fflate";
 import {
   selectFoundryNativeFiles,
@@ -92,7 +92,7 @@ test("native tar selection ignores unrelated tools but rejects selected links an
     fs.writeFileSync(path.join(root, "release/bin/tool"), "binary fixture");
     fs.symlinkSync("tool", path.join(root, "release/bin/unused"));
     const archive = path.join(root, "native.tgz");
-    create({ cwd: root, file: archive, gzip: true, sync: true }, [
+    createSync({ cwd: root, file: archive, gzip: true }, [
       "release/bin/tool",
       "release/bin/unused",
     ]);
@@ -114,10 +114,7 @@ test("native tar selection ignores unrelated tools but rejects selected links an
         }),
       /regular/u,
     );
-    create({ cwd: root, file: archive, gzip: true, sync: true }, [
-      "release/bin/tool",
-      "release/bin/tool",
-    ]);
+    createSync({ cwd: root, file: archive, gzip: true }, ["release/bin/tool", "release/bin/tool"]);
     bytes = fs.readFileSync(archive);
     assert.throws(
       () =>

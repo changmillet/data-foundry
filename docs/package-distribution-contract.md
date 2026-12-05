@@ -39,8 +39,8 @@ related:
   - docs/runtime-context-contract.md
   - docs/task-authorization-contract.md
   - docs/safety-policy.md
-lastReviewedAt: 2026-11-30
-lastReviewedCommit: 2d505bc13df1f0de487f4f6ec7aa4172c1e010d5
+lastReviewedAt: 2026-12-05
+lastReviewedCommit: 6d2e43b97680e2d5422939e2f0c03e46deb51850
 lastReviewedNote: "Foundry #287: reviewed the four eligible development-tool updates and complete unchanged lock graph during formatting; native/source qualification, compiler and public-runtime closure, cache inputs, credential and publishing authority remain unchanged. Foundry #296: reviewed the allowlisted ordinary Windows host observation, exact source/plan/run/partition binding, original elapsed snapshot, safe omissions and signalled/failed/Node-cancelled outcomes. Legacy receipts, all test gates and installed runtime/publishing authority are unchanged. Foundry #298: reviewed two exclusive Windows retained-suite partitions, source-bound dual timing inputs, conservative execution classes and dynamic class/file caps. Canonical weights, other platforms, original tests/deadlines, source/plan guards and ordinary qualification/publishing authority remain unchanged; modeled feasibility is not a passing Windows result."
 ---
 
@@ -50,7 +50,7 @@ The npm identity is `@tiangong-lca/foundry`; the public bin is `tiangong-foundry
 
 `specs/release/runtime-inputs.json` selects the exact public CLI source and version used by default preparation; the current source pins CLI 0.4.0 at `7797e532b81120f4be2a516c5c0a4f8c8b545ec4`. The public production path verifies registry integrity and cryptographic provenance against that selection. An explicitly selected local CLI source candidate retains its own complete source, lock, archive and runtime facts and must match the fixed dependency version. Equal version strings do not identify equal programs. Package-specific minimum-release-age exceptions remain scoped; the default policy is unchanged.
 
-The package depends exactly on public `@tiangong-lca/cli@0.4.0`. Ajv remains a development dependency for internal commands and release-side SPDX validation; Saxes 6.0.0 is a development dependency used only by the offline final-delivery workbook reader for namespace-aware OOXML parsing. Sigstore 5.0.0, YAML 2.9.1, tar 7.5.22 and fflate 0.8.3 are also development-only release tools for signing/verification, lock parsing and bounded upstream archive selection. None enters the public compiler/dependency closure. TIDAS is an independently verified native component selected later by the CLI manager, not an npm dependency or bundled binary.
+The package depends exactly on public `@tiangong-lca/cli@0.4.0`. Ajv remains a development dependency for internal commands and release-side SPDX validation; Saxes 6.0.0 is a development dependency used only by the offline final-delivery workbook reader for namespace-aware OOXML parsing. Sigstore 5.0.0, YAML 2.9.1, tar 8.0.2 and fflate 0.8.3 are also development-only release tools for signing/verification, lock parsing and bounded upstream archive selection. None enters the public compiler/dependency closure. TIDAS is an independently verified native component selected later by the CLI manager, not an npm dependency or bundled binary.
 
 The development verification chain from Sigstore through minimatch 10.2.6 locks brace-expansion 5.0.12 with isolated regressions covering stack-exhaustion advisories while retaining the sixteen-package production closure, high-severity audit threshold, default 1,440-minute release age, and zero advisory ignores. Any source CLI adoption requires a separate version-only Foundry release and four-platform publication before deployment adoption; see [the historical delivery archive](archive/delivery-review-history.md) for prior CLI 0.1.x adoption records.
 

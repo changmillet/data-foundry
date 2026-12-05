@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { extract, list } from "tar";
+import { extractSync, listSync } from "tar";
 import type { ComponentFile } from "@tiangong-lca/cli/runtime";
 import { readFoundryReleaseArtifact } from "./foundry-release-prepared.ts";
 
@@ -61,12 +61,11 @@ export function extractFoundryNpmTarball(
     created: fs.BigIntStats | undefined;
   try {
     fs.writeFileSync(archivePath, bytes, { flag: "wx", mode: 0o400 });
-    list({
+    listSync({
       file: archivePath,
-      sync: true,
       strict: true,
       maxMetaEntrySize: 1024 * 1024,
-      onReadEntry(entry) {
+      onEntry(entry) {
         if (entry.type !== "File" && entry.type !== "OldFile")
           throw new Error("npm archive may contain regular files only.");
         const relative = packagePath(entry.path),
@@ -86,17 +85,16 @@ export function extractFoundryNpmTarball(
         const hash = createHash("sha256");
         const mode = (entry.mode ?? 0) & 0o111 ? 0o755 : 0o644;
         let received = 0;
-        entry.on("data", (chunk: Buffer) => {
+        for (const chunk of entry.body) {
           received += chunk.length;
+          if (received > entry.size) throw new Error("npm archive file body exceeds its header.");
           hash.update(chunk);
-        });
-        entry.on("end", () => {
-          if (received !== entry.size) throw new Error("npm archive file body is incomplete.");
-          files.set(
-            relative,
-            Object.freeze({ path: relative, bytes: received, sha256: hash.digest("hex"), mode }),
-          );
-        });
+        }
+        if (received !== entry.size) throw new Error("npm archive file body is incomplete.");
+        files.set(
+          relative,
+          Object.freeze({ path: relative, bytes: received, sha256: hash.digest("hex"), mode }),
+        );
       },
     });
     if (!files.has("package.json") || files.size !== names.size)
@@ -109,10 +107,9 @@ export function extractFoundryNpmTarball(
     }
     fs.mkdirSync(target, { mode: 0o700 });
     created = fs.lstatSync(target, { bigint: true });
-    extract({
+    extractSync({
       file: archivePath,
       cwd: target,
-      sync: true,
       strict: true,
       strip: 1,
       preservePaths: false,
@@ -123,11 +120,7 @@ export function extractFoundryNpmTarball(
       dmode: 0o700,
       maxMetaEntrySize: 1024 * 1024,
       filter(name, entry) {
-        return (
-          "type" in entry &&
-          (entry.type === "File" || entry.type === "OldFile") &&
-          files.has(packagePath(name))
-        );
+        return (entry.type === "File" || entry.type === "OldFile") && files.has(packagePath(name));
       },
     });
     let observed = 0;

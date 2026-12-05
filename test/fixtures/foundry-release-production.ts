@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { create } from "tar";
+import { createSync } from "tar";
 import { stringify } from "yaml";
 import { projectFoundryProductionLock } from "../../devops/release/foundry-release-production.ts";
 
@@ -29,7 +29,7 @@ export function createFoundryProductionFixture(wrongManifest = false, optionalPe
     );
     fs.writeFileSync(path.join(payload, "package/LICENSE"), "Fixture-only license text\n");
     const archive = path.join(root, `${name}.tgz`);
-    create({ cwd: payload, file: archive, gzip: true, portable: true, sync: true }, [
+    createSync({ cwd: payload, file: archive, gzip: true, portable: true }, [
       "package/package.json",
       "package/LICENSE",
     ]);
