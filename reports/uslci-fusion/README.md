@@ -37,6 +37,16 @@ Read-only baseline/post-upgrade fusion quality assessment, local openLCA benchma
 - `c1_stage_c_audit_and_parity.py`: Read-only post-upgrade `D1`–`D9` fusion quality assessment and live DB vs. openLCA `09.0` parity verification.
 - `c2_build_stage_c_deliverables.py`: Generates `USLCI-融合质量评估报告-v1` (Markdown + Excel) and `issue-ledger.csv`.
 
+### Stage D — T4 Full-Database Chinese (`zh`) Localization (`tiangong-lca/foundry#349`)
+
+- `zh_p1_snapshot_and_profile.py`: Strictly read-only live snapshot (`PASS_ZERO_USLCI_MUTATIONS`), TianGong `st=100` bilingual glossary extraction, exact `(table, id, version)` active scope freeze (`6,234` rows across all 6 tables), and `134` `en`-only `st=100` flow reference inventory.
+- `zh_p2_glossary_and_rules.py`: Canonical USLCI/eLCI Chinese glossary (`96` geo/BA codes, NAICS, LCA location/route qualifiers, exchange provenance parser/recombiner) and TIDAS/hygiene/prewrite-policy validators.
+- `zh_p2_translate_full_context.py`: Full-context, non-literal Chinese translation engine (`codex exec -m gpt-6.2-sol -c model_reasoning_effort="low"`, empirical concurrency benchmark mode, SQLite WAL checkpointing, automated repair pass).
+- `zh_p3_assemble_and_verify.py`: Parallelized full-graph bilingual payload assembler + 5-layer offline verification + real `@tiangong-lca/cli@0.4.0` / `@tiangong-lca/tidas-sdk@0.8.0` exact `composeFlowName` admission check.
+- `zh_p3b_semantic_qa_deepseek.py`: Independent 100-sample stratified cross-model semantic QA auditor using local DeepSeek Harness (`dsh --profile headless`, `deepseek-v41`).
+- `zh_p4_execute_zero_sql_waves.py`: Zero-SQL phased remote write executor (`contacts`/`sources`/`flows` via `@tiangong-lca/cli@0.4.0` `save` CAS; `unitgroups`/`flowproperties`/`processes` via official OAuth RLS `app_dataset_save_draft` CAS; Wave 0 Pilot + causal Waves 1–6; runtime `.mjs` helpers materialized exclusively under git-ignored `.foundry/workspaces/.../zh_localization/bin/`).
+- `zh_p5_live_verify_and_report.py`: Strictly read-only 8-gate post-commit live DB verification (`120`-row bit-exact readback, protected/excluded MD5 locks) and Markdown + Excel workbook generator.
+
 ## Frozen Historical Evidence Notice (`b5_edge_apply_processes.mjs`)
 
 `b5_edge_apply_processes.mjs` is the historical, task-bound executor that performed Stage B5 Wave 3 and Wave 4 (`2,099` processes, `2,098` written and `1` blocked by Cloudflare WAF) under explicit human approval (`DP-B1b`, `2026-12-06`) by importing `@tiangong-lca/cli@0.4.0` internal transport modules (`dist/src/lib/dataset/command.js`, `dist/src/lib/validation/process-payload-validation.js`) with zero direct SQL writes.

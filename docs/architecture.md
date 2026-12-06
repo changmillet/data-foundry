@@ -23,7 +23,7 @@ checkPaths:
   - docs/foundry-ai-navigation.md
   - docs/foundry-command-surface.md
 lastReviewedAt: 2026-12-06
-lastReviewedCommit: 39ca06bafb61c2fdbecd20d70b14e066facb23af
+lastReviewedCommit: 106be3bff7cdbd6cd2046803dd09b2956e82ad94
 lastReviewedNote: "Foundry #347: recorded non-precedential BAFU (#338/#343) and USLCI (#345) execution deviations and preserved frozen source of historical USLCI Wave 3/4 executor b5_edge_apply_processes.mjs in Markdown evidence; runtime architecture, qualification, authorization and release boundaries remain unchanged."
 ---
 
