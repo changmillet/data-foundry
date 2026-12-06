@@ -199,17 +199,25 @@ export function isFoundryFullQualificationPath(filePath: string): boolean {
   return fullQualificationPrefixes.some((prefix) => filePath.startsWith(prefix));
 }
 
+const dependabotFastPaths = new Set(["package.json", "pnpm-lock.yaml"]);
+
 export function selectFoundryCiMode(
   eventName: string,
   reusableSource: string | undefined,
   inspection: import("../release/foundry-release-contract.ts").FoundryReleaseChange,
-  options?: { readonly forceFull?: boolean },
+  options?: { readonly forceFull?: boolean; readonly dependabotPr?: boolean },
 ): FoundryCiMode {
   if (eventName !== "pull_request" || reusableSource !== undefined) return "full";
   if (options?.forceFull === true) return "full";
   if (inspection.release) return "version-only";
   if (!inspection.changedPaths.length) return "full";
   if (inspection.changedPaths.every(isFoundryDocsOnlyPath)) return "docs-only";
+  if (
+    options?.dependabotPr === true &&
+    inspection.changedPaths.every((file) => dependabotFastPaths.has(file))
+  ) {
+    return "pr-fast";
+  }
   if (inspection.changedPaths.some(isFoundryFullQualificationPath)) return "full";
   return "pr-fast";
 }

@@ -33,7 +33,7 @@ checkPaths:
   - prettier.config.ts
   - tsconfig*.json
 lastReviewedAt: 2026-12-07
-lastReviewedCommit: 9b5893771b8e75d8c7d721d8ac6654c134822ba5
+lastReviewedCommit: b8964c13d6be8ad14c48423e4f5f3ad893b3da38
 lastReviewedNote: "Foundry #350: added strictly read-only reports/_fusion_lib/ and reports/run.sh launcher, aligned @tiangong-lca/cli to 0.4.6 with non-blocking sibling workspace drift detection, hardened storage:check against git-ignored registry refs, added docs/workspace-retention-policy.md, and replaced hardcoded test owner UUIDs; public runtime, qualification, authorization and release boundaries remain unchanged."
 ---
 

@@ -29,7 +29,8 @@ function main(args: readonly string[]): void {
       ? inspectFoundryRelease(root, process.env.FOUNDRY_CI_BASE_SHA ?? "", source)
       : { release: false, changedPaths: [] };
   const forceFull = process.env.FOUNDRY_CI_FORCE_FULL === "true";
-  let mode: string = selectFoundryCiMode(event, reusable, inspection, { forceFull });
+  const dependabotPr = process.env.FOUNDRY_CI_DEPENDABOT_PR === "true";
+  let mode: string = selectFoundryCiMode(event, reusable, inspection, { forceFull, dependabotPr });
   const tests = loadFoundryTestPlan(root);
   let reuse: Record<string, unknown> = {};
   let capsuleName = "";

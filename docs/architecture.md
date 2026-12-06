@@ -23,7 +23,7 @@ checkPaths:
   - docs/foundry-ai-navigation.md
   - docs/foundry-command-surface.md
 lastReviewedAt: 2026-12-07
-lastReviewedCommit: 862ae3b77ab0e6781626d8dbb68dbb601f4a3bb4
+lastReviewedCommit: d76ba7ff770d600d252324dba94099a50d32d5cb
 lastReviewedNote: "Foundry #350: aligned @tiangong-lca/cli references to 0.4.6, added strictly read-only reports/_fusion_lib/ and reports/run.sh, hardened storage:check and sibling CLI drift warning, and balanced Windows CI duration-first shard packing; runtime architecture, qualification, authorization and release boundaries remain unchanged."
 ---
 
