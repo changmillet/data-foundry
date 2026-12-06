@@ -117,7 +117,7 @@ export function testAuthIdentityReceipt({
 
 export function testAuthIdentityReceiptOutput(receipt: AuthIdentityReceipt): string {
   return JSON.stringify(
-    receipt.cli.package_version === "0.4.0"
+    receipt.cli.package_version === "0.4.6"
       ? {
           schemaVersion: 1,
           operation: "auth identity-receipt",

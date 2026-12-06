@@ -155,7 +155,7 @@ export function createCliWrapperCommands({
     const qaType = argv[0] === "qa" ? argv[1] : null;
     if (qaType !== "flow" && qaType !== "process" && qaType !== "lifecyclemodel") return null;
     const cli = resolveTiangongLcaCliCommand?.();
-    if (cli?.package_version !== "0.4.0") return null;
+    if (cli?.package_version !== "0.4.6") return null;
     const rowsFile = localPath(argv[argv.indexOf("--rows-file") + 1]);
     const directory = localPath(argv[argv.indexOf("--out-dir") + 1]);
     const referenceFiles = argv.flatMap((value, index) =>
@@ -229,7 +229,7 @@ export function createCliWrapperCommands({
     appendOption(cliArgs, "--out-dir", outDir);
 
     const cliVersion = resolveTiangongLcaCliCommand?.().package_version;
-    if (cliVersion === "0.4.0") {
+    if (cliVersion === "0.4.6") {
       const cwd = executionCwd ?? repoRoot;
       const file = (name: string) => path.resolve(cwd, name);
       const repeated = (flag: string) =>
@@ -298,7 +298,7 @@ export function createCliWrapperCommands({
     const patch = options.patch || options.patchFile || options.patches || options.suggestions;
     const outDir = (options.outDir || ".foundry/workspaces/dataset-patch-apply") as string;
     const out = options.out || options.outFile || path.join(outDir, "patched-rows.jsonl");
-    if (resolveTiangongLcaCliCommand?.().package_version === "0.4.0") {
+    if (resolveTiangongLcaCliCommand?.().package_version === "0.4.6") {
       if (!input || !patch) throw new Error("Dataset patch apply requires --input and --patch.");
       const packageDir = options.authoringPackageDir || options.authoringPackagesDir;
       const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "foundry-local-patch-"));

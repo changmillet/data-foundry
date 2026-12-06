@@ -78,7 +78,7 @@ An audit of local ignored runtime state (excluding credentials, receipt bodies, 
 
 - **Foundry #215**: Adopted CLI `0.1.23` in source while retaining package version `0.1.13` (published `0.1.13` bundled CLI `0.1.22`); `#210` added terminal decision-recap test characterization.
 - **CLI 0.1.27 source adoption**: Kept Foundry package version at `0.1.15` while published `0.1.15` retained CLI `0.1.24`, requiring a separate version-only release and four-platform publication before deployment adoption.
-- **Current source baseline**: Pins `@tiangong-lca/cli@0.4.0` in `package.json` and `specs/release/runtime-inputs.json`, with retained compatibility predicates centralized in `src/lib/cli-compatibility-capabilities.ts` (`0.1.22`/`0.1.27`/`0.1.28` and `0.4.0`).
+- **Current source baseline**: Pins `@tiangong-lca/cli@0.4.6` in `package.json` and `specs/release/runtime-inputs.json`, with retained compatibility predicates centralized in `src/lib/cli-compatibility-capabilities.ts` (`0.1.22`/`0.1.27`/`0.1.28` and `0.4.6`).
 
 ### Historical CI Windows/macOS shard-timing refresh provenance
 

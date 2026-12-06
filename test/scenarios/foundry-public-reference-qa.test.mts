@@ -164,7 +164,7 @@ test("public Process references reach initial queue and QA without creating depe
     descriptorFile,
     descriptor,
   } = await registeredProcessReferences(t, "process-reference-qa");
-  const typed = runtimeSelection.cliExpectation.package_version === "0.4.0";
+  const typed = runtimeSelection.cliExpectation.package_version === "0.4.6";
   fs.writeFileSync(
     descriptorFile,
     JSON.stringify({ ...descriptor, rows_manifest_sha256: "0".repeat(64) }),
@@ -507,7 +507,7 @@ test("malformed Process reference metadata keeps each isolated Task failed witho
       );
       assert.ok(selection?.kind === "file", JSON.stringify(selected.blockers));
       const failed = await facade.resume(invocation);
-      if (runtimeSelection.cliExpectation.package_version === "0.4.0") {
+      if (runtimeSelection.cliExpectation.package_version === "0.4.6") {
         if (variant.wrapped) {
           assert.equal(failed.status, "failed", JSON.stringify(failed.blockers));
           assert.equal(failed.blockers[0]?.code, "workflow_qa_failed");
@@ -692,7 +692,7 @@ test("Source and Contact are not Process QA evidence or writable dependency task
         rows.sets.map((set: { type: string }) => set.type),
         ["process"],
       );
-      if (runtimeSelection.cliExpectation.package_version === "0.4.0") {
+      if (runtimeSelection.cliExpectation.package_version === "0.4.6") {
         assert.equal(rejected.blockers[0]?.code, "workflow_qa_failed");
       } else {
         assert.match(

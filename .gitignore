@@ -28,12 +28,18 @@ __pycache__/
 .agents/skills/tiangong-kb-*/
 skills-lock.json
 artifacts/
-# reports/: generated report artifacts are ignored; generator scripts + READMEs are tracked
+# reports/: generated report artifacts are ignored; generator scripts, read-only _fusion_lib, launcher, and READMEs are tracked
 reports/**
 !reports/**/
 !reports/**/*.py
 !reports/**/README.md
 !reports/uslci-fusion/b5_edge_apply_processes.frozen-source.md
+!reports/run.sh
+!reports/_fusion_lib/pyproject.toml
+!reports/_fusion_lib/uv.lock
+reports/**/.venv/
+reports/**/__pycache__/
+reports/**/*.pyc
 tmp/
 inputs/*
 !/inputs/README.md

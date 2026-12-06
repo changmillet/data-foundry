@@ -41,7 +41,7 @@ export async function prepareFoundryWorkflowContext(
       ),
     ),
   ].sort();
-  const typed = qualified.cli.expectation.package_version === "0.4.0";
+  const typed = qualified.cli.expectation.package_version === "0.4.6";
   const adoption = readFoundryTaskRuntimeAdoption(context);
   return runFoundryTaskOperation(
     context,

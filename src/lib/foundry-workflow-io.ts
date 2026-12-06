@@ -124,13 +124,13 @@ export function runWorkflowLocalCliResult(
   verifyReportFile: (file: string) => void;
 } {
   const typedDatasetValidation =
-    qualified.cli.expectation.package_version === "0.4.0" &&
+    qualified.cli.expectation.package_version === "0.4.6" &&
     argv[0] === "dataset" &&
     ["flow", "process", "model"].includes(argv[1]) &&
     argv[argv.indexOf("--checks") + 1] === "schema,business" &&
     argv[2] === "validate";
   const typedPatch =
-    qualified.cli.expectation.package_version === "0.4.0" &&
+    qualified.cli.expectation.package_version === "0.4.6" &&
     argv[0] === "dataset" &&
     ["flow", "process", "model", "contact", "source", "unitgroup", "flowproperty"].includes(
       argv[1],

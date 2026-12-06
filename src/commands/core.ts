@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -21,6 +22,18 @@ interface FileLocationEntry extends JsonRecord {
   status?: string;
   current_path?: string;
   referenced_by?: string[];
+  tracked?: boolean;
+}
+
+interface WorkspaceCliVersionDriftWarning {
+  code: "workspace_cli_version_drift";
+  severity: "warning";
+  blocking: false;
+  package: "@tiangong-lca/cli";
+  pinned_version: string;
+  sibling_version: string;
+  sibling_package_json: string;
+  message: string;
 }
 
 interface FileLocationRegistry extends JsonRecord {
@@ -65,6 +78,56 @@ interface EnvAssignment {
 }
 
 const capabilityRegistryPath = "specs/automated-lca-capability-registry.json";
+const gitHookEnvKeys = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_COMMON_DIR",
+  "GIT_SUPER_PREFIX",
+] as const;
+
+function repositoryScopedGitEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const key of gitHookEnvKeys) delete env[key];
+  return env;
+}
+
+function findGitIgnoredPaths(repoRoot: string, relativePaths: readonly string[]): Set<string> {
+  if (relativePaths.length === 0 || !fs.existsSync(path.join(repoRoot, ".git"))) {
+    return new Set();
+  }
+  const uniqueNormalized = [
+    ...new Set(relativePaths.map((value) => value.replaceAll("\\", "/").trim()).filter(Boolean)),
+  ];
+  if (uniqueNormalized.length === 0) return new Set();
+  const result = spawnSync("git", ["check-ignore", "--stdin", "-z"], {
+    cwd: repoRoot,
+    env: repositoryScopedGitEnv(),
+    input: `${uniqueNormalized.join("\0")}\0`,
+    encoding: "utf8",
+  });
+  if (result.status !== 0 || !result.stdout) return new Set();
+  return new Set(
+    result.stdout
+      .split("\0")
+      .map((entry) => entry.replaceAll("\\", "/").trim())
+      .filter(Boolean),
+  );
+}
+
+function readPackageJsonRecord(filePath: string): JsonRecord | null {
+  if (!fs.existsSync(filePath)) return null;
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as JsonRecord)
+      : null;
+  } catch {
+    return null;
+  }
+}
 const runtimeDirs = [
   ".foundry/logs",
   ".foundry/state",
@@ -294,16 +357,56 @@ export function createCoreCommands({
     };
   }
 
+  function detectWorkspaceCliVersionDrift(): WorkspaceCliVersionDriftWarning | null {
+    const foundryPackage = readPackageJsonRecord(path.join(repoRoot, "package.json"));
+    const dependencies =
+      foundryPackage?.dependencies &&
+      typeof foundryPackage.dependencies === "object" &&
+      !Array.isArray(foundryPackage.dependencies)
+        ? (foundryPackage.dependencies as JsonRecord)
+        : null;
+    const pinnedRaw = dependencies?.["@tiangong-lca/cli"];
+    const pinnedVersion = typeof pinnedRaw === "string" ? pinnedRaw.trim() : "";
+    if (!pinnedVersion) return null;
+
+    const candidates = unique([
+      path.join(workspaceRoot(), "cli", "package.json"),
+      path.resolve(repoRoot, "..", "cli", "package.json"),
+    ]);
+    for (const candidatePath of candidates) {
+      const siblingPackage = readPackageJsonRecord(candidatePath);
+      if (!siblingPackage || siblingPackage.name !== "@tiangong-lca/cli") continue;
+      const siblingVersion =
+        typeof siblingPackage.version === "string" ? siblingPackage.version.trim() : "";
+      if (!siblingVersion || siblingVersion === pinnedVersion) return null;
+      return {
+        code: "workspace_cli_version_drift",
+        severity: "warning",
+        blocking: false,
+        package: "@tiangong-lca/cli",
+        pinned_version: pinnedVersion,
+        sibling_version: siblingVersion,
+        sibling_package_json: candidatePath,
+        message: `workspace_cli_version_drift: sibling cli/package.json is @tiangong-lca/cli@${siblingVersion} while Foundry pins ${pinnedVersion}.`,
+      };
+    }
+    return null;
+  }
+
   function storageCheck() {
     const registryPath = path.join(repoRoot, "docs/file-location-registry.json");
     const allowedRootMarkdown = new Set(["AGENTS.md", "README.md", "WORKFLOW.md"]);
-    const errors = [];
-    const warnings = [];
+    const errors: string[] = [];
+    const warnings: string[] = [];
     const registry = fileExists(registryPath)
       ? (readJson(registryPath) as FileLocationRegistry)
       : null;
     if (!registry) errors.push("docs/file-location-registry.json is missing or invalid.");
     const entries = Array.isArray(registry?.entries) ? registry.entries : [];
+    const allRefs = entries.flatMap((entry) =>
+      Array.isArray(entry?.referenced_by) ? entry.referenced_by.map((ref) => String(ref)) : [],
+    );
+    const ignoredRefs = findGitIgnoredPaths(repoRoot, allRefs);
     const ids = new Set<string>();
     for (const entry of entries) {
       if (!entry?.id) {
@@ -313,14 +416,27 @@ export function createCoreCommands({
       if (ids.has(entry.id)) errors.push(`duplicate file-location registry id: ${entry.id}`);
       ids.add(entry.id);
       const currentPath = resolveRepoPath(entry.current_path);
-      if (entry.status !== "retired" && (!currentPath || !fileExists(currentPath))) {
+      if (
+        entry.status !== "retired" &&
+        entry.tracked !== false &&
+        (!currentPath || !fileExists(currentPath))
+      ) {
         errors.push(`${entry.id}: current_path does not exist: ${entry.current_path}`);
       }
       for (const ref of entry.referenced_by ?? []) {
+        const normalizedRef = String(ref).replaceAll("\\", "/").trim();
+        if (ignoredRefs.has(normalizedRef)) {
+          errors.push(`${entry.id}: referenced_by path is git-ignored: ${ref}`);
+          continue;
+        }
         const refPath = resolveRepoPath(ref);
         if (!refPath || !fileExists(refPath))
           warnings.push(`${entry.id}: referenced_by path does not exist: ${ref}`);
       }
+    }
+    const cliDrift = detectWorkspaceCliVersionDrift();
+    if (cliDrift) {
+      warnings.push(cliDrift.message);
     }
     for (const name of fs.readdirSync(repoRoot).sort()) {
       if (name.endsWith(".md") && !allowedRootMarkdown.has(name)) {
@@ -359,6 +475,7 @@ export function createCoreCommands({
 
   function doctor() {
     const surfaceAudit = surfaceAuditCheck();
+    const cliDrift = detectWorkspaceCliVersionDrift();
     return {
       repo_root: repoRoot,
       node: process.version,
@@ -370,6 +487,7 @@ export function createCoreCommands({
         runtimeDirs.map((dir) => [dir, fs.existsSync(path.join(repoRoot, dir))]),
       ),
       import_profiles: listImportProfiles({ repoRoot }),
+      ...(cliDrift ? { warnings: [cliDrift] } : {}),
     };
   }
 

@@ -325,7 +325,7 @@ export async function explicitIdentityStageFixture(
     authCalls = 0;
   let beforeSearch: (() => void) | null = null;
   let outcome: "manual" | "error" | "throw" | "wrong-target-exit0" | "stderr-exit0" = "manual";
-  const typed = cli.package.version === "0.4.0";
+  const typed = cli.package.version === "0.4.6";
   let callbackFailure: unknown;
   if (typed) {
     const origin = `https://${account.projectRef}.supabase.co`;

@@ -36,7 +36,7 @@ const account = finalizationProcessAccount;
 
 async function registeredProcess(t: TestContext, requestId: string) {
   const { root, workspace, facade: baseline, facadeOptions } = workflowFixture(t);
-  const typed = resolveInstalledTiangongLcaCliPackage().packageVersion === "0.4.0";
+  const typed = resolveInstalledTiangongLcaCliPackage().packageVersion === "0.4.6";
   const fixture = typed ? typedFinalizationProcessFixture() : finalizationProcessFixture();
   let facade = baseline;
   let edgeReadReference: ((table: string, id: string, version: string) => unknown) | undefined;
@@ -116,8 +116,8 @@ function beforeCandidateCleanup(input: Awaited<ReturnType<typeof registeredProce
 }
 
 test("CLI 0.4 validates the exact allocated Process and Foundry keeps its mass balance evidence", async (t) => {
-  if (resolveInstalledTiangongLcaCliPackage().packageVersion !== "0.4.0")
-    return t.skip("requires the exact CLI 0.4.0 candidate");
+  if (resolveInstalledTiangongLcaCliPackage().packageVersion !== "0.4.6")
+    return t.skip("requires the exact CLI 0.4.6 candidate");
   const { root, workspace, facade, runtimeSelection } = workflowFixture(t);
   const fixture = typedFinalizationProcessFixture();
 
@@ -438,8 +438,8 @@ test("public finalization rejects a capture that differs from its registered ref
 });
 
 test("CLI 0.4 Process preserves reviewed exact references and resumes with only readback", async (t) => {
-  if (resolveInstalledTiangongLcaCliPackage().packageVersion !== "0.4.0")
-    return t.skip("requires the exact CLI 0.4.0 candidate");
+  if (resolveInstalledTiangongLcaCliPackage().packageVersion !== "0.4.6")
+    return t.skip("requires the exact CLI 0.4.6 candidate");
   const { root, facadeOptions } = workflowFixture(t);
   const origin = `https://${account.project_ref}.supabase.co`;
   const facade = createFoundryFacade({

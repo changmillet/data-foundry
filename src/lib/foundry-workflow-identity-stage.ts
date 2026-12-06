@@ -425,7 +425,7 @@ async function runLocked(
       preparedTargets.length !== targets.length
     )
       rejectIdentityStage("retained-preparation");
-    const usesEdge = qualified.cli.expectation.package_version === "0.4.0";
+    const usesEdge = qualified.cli.expectation.package_version === "0.4.6";
     const accepted: Array<{
       target: PreparedIdentityStageTarget;
       run: JsonRecord;

@@ -71,7 +71,7 @@ const packageVersion = "0.1.20";
 const packageDescription =
   "Control plane for TianGong LCA external dataset import and TIDAS authoring work.";
 const cliPackageName = "@tiangong-lca/cli";
-const cliPackageVersion = "0.4.0";
+const cliPackageVersion = "0.4.6";
 const packageBin = "package-dist/src/package-entry.js";
 const packageApi = "package-dist/src/public-api.js";
 const packageTypes = "package-dist/src/public-api.d.ts";

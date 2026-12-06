@@ -1,0 +1,612 @@
+"""Comprehensive offline unit tests for strictly read-only `reports/_fusion_lib`."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import gzip
+import io
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+import unittest
+
+_REPORTS_DIR = str(Path(__file__).resolve().parents[2])
+if _REPORTS_DIR not in sys.path:
+    sys.path.insert(0, _REPORTS_DIR)
+
+from _fusion_lib import db, env, olca, retention, snapshot, verify  # noqa: E402
+
+SYNTHETIC_OWNER_A = "11111111-2222-4333-8444-555555555555"
+SYNTHETIC_OWNER_B = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+
+
+class _FakeBackendPool:
+    """In-memory fake console ReadOnlyPool for offline unit testing."""
+
+    def __init__(
+        self,
+        responses: list[list[tuple[object, ...]]] | None = None,
+        *,
+        close_style: str = "close_all",
+    ) -> None:
+        self._responses = list(responses or [])
+        self.queries: list[tuple[str, object]] = []
+        self.closed_via: str | None = None
+        if close_style == "close_all":
+            self.close_all = self._close_all  # type: ignore[method-assign]
+        elif close_style == "close":
+            self.close = self._close  # type: ignore[method-assign]
+
+    def query(self, sql: str, params: object = None) -> list[tuple[object, ...]]:
+        self.queries.append((sql, params))
+        if not self._responses:
+            return []
+        return self._responses.pop(0)
+
+    def _close_all(self) -> None:
+        self.closed_via = "close_all"
+
+    def _close(self) -> None:
+        self.closed_via = "close"
+
+
+class _FakeConn:
+    """In-memory fake psycopg connection for transaction read-only tests."""
+
+    def __init__(self, tx_ro_value: str) -> None:
+        self.executed: list[str] = []
+        self._tx_ro_value = tx_ro_value
+
+    def cursor(self) -> _FakeConn:
+        return self
+
+    def __enter__(self) -> _FakeConn:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        return None
+
+    def execute(self, sql: str) -> None:
+        self.executed.append(sql)
+
+    def fetchone(self) -> tuple[str]:
+        return (self._tx_ro_value,)
+
+
+class EnvModuleTests(unittest.TestCase):
+    def test_require_owner_user_id_normalizes_and_fails_closed(self) -> None:
+        upper_uuid = SYNTHETIC_OWNER_A.upper()
+        self.assertEqual(
+            env.require_owner_user_id("TEST_OWNER_ID", cli_value=f"  {upper_uuid}  ", env={}),
+            SYNTHETIC_OWNER_A,
+        )
+        self.assertEqual(
+            env.require_owner_user_id(
+                "TEST_OWNER_ID",
+                env={"TEST_OWNER_ID": upper_uuid},
+                expected_uuid=SYNTHETIC_OWNER_A,
+            ),
+            SYNTHETIC_OWNER_A,
+        )
+        with self.assertRaisesRegex(RuntimeError, "FAIL-CLOSED"):
+            env.require_owner_user_id("TEST_OWNER_ID", env={})
+        with self.assertRaisesRegex(RuntimeError, "invalid RFC-4122 UUID"):
+            env.require_owner_user_id("TEST_OWNER_ID", cli_value="not-a-uuid", env={})
+        with self.assertRaisesRegex(RuntimeError, "owner UUID mismatch"):
+            env.require_owner_user_id(
+                "TEST_OWNER_ID",
+                cli_value=SYNTHETIC_OWNER_A,
+                expected_uuid=SYNTHETIC_OWNER_B,
+                env={},
+            )
+
+    def test_parse_dotenv_and_load_console_env(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            console_root = Path(tmp) / "tiangong-lca-data-console"
+            sentinel = console_root / "workflows/database-change/adapters/layer0_cache.py"
+            sentinel.parent.mkdir(parents=True)
+            sentinel.write_text("# stub\n", encoding="utf-8")
+
+            env_file = console_root / ".env.main.local"
+            env_file.write_text(
+                "# comment\n"
+                "export SUPABASE_DB_READONLY_URL='postgresql://ro:synthetic@127.0.0.1:5432/db'\n"
+                'CUSTOM_VAR="hello world" # inline\n'
+                "PLAIN_VAL=42 # trailing comment\n",
+                encoding="utf-8",
+            )
+
+            parsed = env.parse_dotenv_file(env_file)
+            self.assertEqual(
+                parsed["SUPABASE_DB_READONLY_URL"],
+                "postgresql://ro:synthetic@127.0.0.1:5432/db",
+            )
+            self.assertEqual(parsed["PLAIN_VAL"], "42")
+
+            loaded = env.load_console_env(console_root, base_env={"PLAIN_VAL": "override_kept"})
+            self.assertEqual(loaded["PLAIN_VAL"], "override_kept")
+            self.assertIn("SUPABASE_DB_READONLY_URL", loaded)
+
+            summary = env.redact_env_summary(
+                loaded, ("SUPABASE_DB_READONLY_URL", "PLAIN_VAL", "UNSET_KEY")
+            )
+            self.assertEqual(summary["SUPABASE_DB_READONLY_URL"], "<redacted>")
+            self.assertEqual(summary["PLAIN_VAL"], "override_kept")
+            self.assertEqual(summary["UNSET_KEY"], "<unset>")
+
+    def test_workspace_and_console_autodetect(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws_root = Path(tmp)
+            (ws_root / ".gitmodules").write_text("", encoding="utf-8")
+            foundry_dir = ws_root / "foundry"
+            (foundry_dir / "reports").mkdir(parents=True)
+            (foundry_dir / "package.json").write_text("{}", encoding="utf-8")
+            console_dir = ws_root / "tiangong-lca-data-console"
+            sentinel = console_dir / "workflows/database-change/adapters/layer0_cache.py"
+            sentinel.parent.mkdir(parents=True)
+            sentinel.write_text("# stub\n", encoding="utf-8")
+
+            self.assertEqual(env.resolve_foundry_root(foundry_dir / "reports"), foundry_dir.resolve())
+            self.assertEqual(env.resolve_workspace_root(foundry_dir, env={}), ws_root.resolve())
+            self.assertEqual(
+                env.resolve_console_root(workspace_root=ws_root, env={}),
+                console_dir.resolve(),
+            )
+            with self.assertRaises(ValueError):
+                env.resolve_task_workspace_dir("task-1", subdir="../escape", foundry_root=foundry_dir)
+
+
+class DbModuleTests(unittest.TestCase):
+    def test_readonly_sql_guard_permits_select_and_blocks_dml(self) -> None:
+        self.assertIn("SELECT", db.assert_readonly_sql("SELECT count(*) FROM public.processes;"))
+        self.assertIn("WITH", db.assert_readonly_sql("WITH x AS (SELECT 1) SELECT * FROM x"))
+        self.assertIn("SHOW", db.assert_readonly_sql("SHOW transaction_read_only"))
+        # Literal strings containing DML words are safe inside SELECT.
+        db.assert_readonly_sql("SELECT 'DELETE UPDATE INSERT' AS note")
+
+        for forbidden in (
+            "INSERT INTO public.flows VALUES (1)",
+            "UPDATE public.processes SET state_code = 0",
+            "DELETE FROM public.sources WHERE id = 'x'",
+            "DROP TABLE public.processes",
+            "WITH x AS (DELETE FROM public.flows RETURNING id) SELECT * FROM x",
+            "SELECT 1; DELETE FROM public.flows",
+            "ALTER TABLE public.flows ADD COLUMN x text",
+            "CREATE TABLE tmp_x (id int)",
+        ):
+            with self.assertRaises(db.ReadOnlyViolationError, msg=forbidden):
+                db.assert_readonly_sql(forbidden)
+
+    def test_readonly_pool_wrapper_close_variants_and_context_manager(self) -> None:
+        backend_a = _FakeBackendPool([[(42,)]], close_style="close_all")
+        with db.ReadOnlyPool(backend_a) as pool:
+            self.assertEqual(pool.query("SELECT 42"), [(42,)])
+            with self.assertRaises(db.ReadOnlyViolationError):
+                pool.query("DELETE FROM public.flows")
+        self.assertEqual(backend_a.closed_via, "close_all")
+        with self.assertRaises(RuntimeError):
+            pool.query("SELECT 1")
+
+        backend_b = _FakeBackendPool([], close_style="close")
+        pool_b = db.ReadOnlyPool(backend_b)
+        pool_b.close_all()
+        self.assertEqual(backend_b.closed_via, "close")
+
+        backend_c = _FakeBackendPool([], close_style="none")
+        pool_c = db.ReadOnlyPool(backend_c)
+        pool_c.close()  # Must not raise AttributeError.
+
+    def test_readonly_proof_and_connection_guard(self) -> None:
+        ok_conn = _FakeConn("on")
+        self.assertEqual(db.verify_connection_readonly_transaction(ok_conn), "on")
+        self.assertEqual(
+            ok_conn.executed,
+            ["BEGIN TRANSACTION READ ONLY", "SHOW transaction_read_only"],
+        )
+        bad_conn = _FakeConn("off")
+        with self.assertRaises(db.ReadOnlyViolationError):
+            db.verify_connection_readonly_transaction(bad_conn)
+
+        pool_ok = db.ReadOnlyPool(_FakeBackendPool([[("postgres", "ro_user", "on", "on", 1234)]]))
+        proof = db.collect_readonly_proof(pool_ok)
+        self.assertEqual(proof["transaction_read_only"], "on")
+        self.assertEqual(proof["max_command_audit_log_id"], 1234)
+
+        pool_bad = db.ReadOnlyPool(_FakeBackendPool([[("postgres", "rw_user", "off", "off", 1234)]]))
+        with self.assertRaises(db.ReadOnlyViolationError):
+            db.collect_readonly_proof(pool_bad)
+
+    def test_verify_zero_owner_mutations(self) -> None:
+        responses = [[(0,)]] + [[(0,)] for _ in db.DATASET_TABLES]
+        pool = db.ReadOnlyPool(_FakeBackendPool(responses))
+        res = db.verify_zero_owner_mutations(
+            pool,
+            before_audit_id=100,
+            after_audit_id=105,
+            owner_uid=SYNTHETIC_OWNER_A,
+        )
+        self.assertEqual(res["status"], "PASS_ZERO_OWNER_MUTATIONS")
+        self.assertEqual(res["global_audit_delta"], 5)
+        self.assertEqual(res["owner_target_audit_rows_total"], 0)
+
+        mutated_responses = [[(0,)], [(2,)]] + [[(0,)] for _ in db.DATASET_TABLES[1:]]
+        pool_mut = db.ReadOnlyPool(_FakeBackendPool(mutated_responses))
+        res_mut = db.verify_zero_owner_mutations(
+            pool_mut,
+            before_audit_id=100,
+            after_audit_id=105,
+            owner_uid=SYNTHETIC_OWNER_A,
+        )
+        self.assertEqual(res_mut["status"], "FAIL_OWNER_MUTATIONS_DETECTED")
+        self.assertEqual(res_mut["owner_target_audit_rows_total"], 2)
+
+        with self.assertRaises(ValueError):
+            db.verify_zero_owner_mutations(
+                pool,
+                before_audit_id=100,
+                after_audit_id=100,
+                owner_uid=SYNTHETIC_OWNER_A,
+                tables=("not_a_real_table",),
+            )
+
+    def test_type_safe_sql_helpers(self) -> None:
+        # text[] / ARRAY must use cardinality(), never length(text[]).
+        arr_sql = db.search_text_nonempty_sql("ARRAY")
+        self.assertEqual(arr_sql, "(search_text IS NOT NULL AND cardinality(search_text) > 0)")
+        self.assertNotIn("length(", arr_sql)
+        self.assertEqual(
+            db.search_text_nonempty_sql("text[]"),
+            "(search_text IS NOT NULL AND cardinality(search_text) > 0)",
+        )
+        scalar_sql = db.search_text_nonempty_sql("text")
+        self.assertEqual(scalar_sql, "(search_text IS NOT NULL AND length(search_text::text) > 0)")
+
+        self.assertEqual(
+            db.json_eq_ordered_sql(),
+            "(json::jsonb = json_ordered::jsonb)",
+        )
+        with self.assertRaises(ValueError):
+            db.search_text_nonempty_sql("ARRAY", column_name="search_text; DROP TABLE x")
+
+
+class SnapshotModuleTests(unittest.TestCase):
+    def test_helpers_and_atomic_io(self) -> None:
+        self.assertEqual(snapshot.ensure_list(None), [])
+        self.assertEqual(snapshot.ensure_list({"a": 1}), [{"a": 1}])
+        self.assertEqual(snapshot.ensure_list([1, 2]), [1, 2])
+
+        lang_node = [
+            {"@xml:lang": "zh", "#text": "电力"},
+            {"@xml:lang": "en", "#text": "Electricity"},
+        ]
+        self.assertEqual(snapshot.get_lang_text(lang_node, "en"), "Electricity")
+        self.assertEqual(snapshot.get_lang_text(lang_node, "zh"), "电力")
+        self.assertEqual(snapshot.get_lang_text(lang_node, "de", fallback_any=False), "")
+        self.assertEqual(snapshot.get_lang_text(lang_node, "de", fallback_any=True), "电力")
+
+        doc = {
+            "a": {
+                "@type": "Flow Data Set",
+                "@refObjectId": SYNTHETIC_OWNER_A.upper(),
+                "@version": "01.00.000",
+            },
+            "b": [
+                {
+                    "nested": {
+                        "@type": "Source data set",
+                        "@refObjectId": SYNTHETIC_OWNER_B,
+                        "@version": "00.00.001",
+                    }
+                }
+            ],
+        }
+        refs = list(snapshot.iter_tidas_refs(doc))
+        self.assertEqual(
+            refs,
+            [
+                ("flow data set", SYNTHETIC_OWNER_A, "01.00.000"),
+                ("source data set", SYNTHETIC_OWNER_B, "00.00.001"),
+            ],
+        )
+        self.assertEqual(snapshot.REF_TYPE_TO_TABLE[refs[0][0]], "flows")
+        self.assertEqual(snapshot.REF_TYPE_TO_TABLE[refs[1][0]], "sources")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "sub" / "data.json"
+            snapshot.write_json_atomic(p, {"b": 2, "a": 1})
+            self.assertEqual(p.read_text(encoding="utf-8"), '{\n  "a": 1,\n  "b": 2\n}\n')
+            self.assertEqual(len(snapshot.sha256_file(p)), 64)
+
+            gz_path = Path(tmp) / "rows.jsonl.gz"
+            with gzip.open(gz_path, "wt", encoding="utf-8") as fh:
+                fh.write('{"id": 1}\n\n{"id": 2}\n')
+            self.assertEqual(snapshot.load_jsonl_gz(gz_path), [{"id": 1}, {"id": 2}])
+            self.assertEqual(snapshot.load_jsonl_gz(Path(tmp) / "missing.jsonl.gz"), [])
+
+
+class OlcaModuleTests(unittest.TestCase):
+    def test_rpc_success_and_error(self) -> None:
+        class _Resp(io.BytesIO):
+            def __enter__(self) -> _Resp:
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                return None
+
+        seen_payloads: list[dict[str, object]] = []
+
+        def ok_opener(req: object, timeout: int = 0) -> _Resp:
+            data = getattr(req, "data")
+            seen_payloads.append(json.loads(data.decode("utf-8")))
+            return _Resp(b'{"jsonrpc": "2.0", "id": 1, "result": {"ok": true}}')
+
+        result = olca.rpc("http://localhost:8095", "data/get", {"@id": "p1"}, opener=ok_opener)
+        self.assertEqual(result, {"ok": True})
+        self.assertEqual(seen_payloads[0]["method"], "data/get")
+
+        def err_opener(req: object, timeout: int = 0) -> _Resp:
+            return _Resp(b'{"jsonrpc": "2.0", "id": 1, "error": {"code": -32000, "message": "boom"}}')
+
+        with self.assertRaisesRegex(RuntimeError, "boom"):
+            olca.rpc("http://localhost:8095", "data/get", opener=err_opener)
+
+    def test_resolve_allocation_method_defaults_to_physical(self) -> None:
+        self.assertEqual(olca.resolve_allocation_method(None), "PHYSICAL_ALLOCATION")
+        self.assertEqual(olca.resolve_allocation_method(""), "PHYSICAL_ALLOCATION")
+        self.assertEqual(olca.resolve_allocation_method("NONE"), "PHYSICAL_ALLOCATION")
+        self.assertEqual(
+            olca.resolve_allocation_method("USE_DEFAULT_ALLOCATION", process_default=None),
+            "PHYSICAL_ALLOCATION",
+        )
+        self.assertEqual(
+            olca.resolve_allocation_method("USE_DEFAULT_ALLOCATION", process_default="NONE"),
+            "PHYSICAL_ALLOCATION",
+        )
+        self.assertEqual(
+            olca.resolve_allocation_method(
+                "USE_DEFAULT_ALLOCATION", process_default="ECONOMIC_ALLOCATION"
+            ),
+            "ECONOMIC_ALLOCATION",
+        )
+        self.assertEqual(olca.resolve_allocation_method("CAUSAL_ALLOCATION"), "CAUSAL_ALLOCATION")
+        self.assertEqual(olca.resolve_allocation_method("NO_ALLOCATION"), "NO_ALLOCATION")
+        with self.assertRaises(ValueError):
+            olca.resolve_allocation_method("INVALID_MODE")
+
+    def test_normalize_reference_flow_amount_scaling(self) -> None:
+        # 1.0 MWh -> 3600.0 MJ
+        self.assertAlmostEqual(
+            olca.normalize_reference_flow_amount(1.0, source_unit="MWh", reference_unit="MJ"),
+            3600.0,
+        )
+        # 1.0 short ton -> 907.18474 kg
+        self.assertAlmostEqual(
+            olca.normalize_reference_flow_amount(1.0, source_unit="sh tn", reference_unit="kg"),
+            907.18474,
+        )
+        # Flow property conversion: 1.0 L (0.001 m3) at density 1000 kg/m3 (fp_factor = 0.001 m3/kg) -> 1.0 kg
+        self.assertAlmostEqual(
+            olca.normalize_reference_flow_amount(
+                1.0,
+                unit_conversion_factor=0.001,
+                flow_property_factor=0.001,
+            ),
+            1.0,
+        )
+        # Fail closed on invalid factors / NaN
+        with self.assertRaises(ValueError):
+            olca.normalize_reference_flow_amount(1.0, unit_conversion_factor=0.0)
+        with self.assertRaises(ValueError):
+            olca.normalize_reference_flow_amount(1.0, flow_property_factor=-1.0)
+        with self.assertRaises(ValueError):
+            olca.normalize_reference_flow_amount(float("nan"))
+
+    def test_extract_key_lci(self) -> None:
+        flow_values = [
+            {
+                "amount": 12.5,
+                "enviFlow": {"flow": {"name": "Carbon dioxide", "category": "Emission/air"}},
+            },
+            {
+                "amount": 0.5,
+                "enviFlow": {"flow": {"name": "Methane", "category": "Emission/air/urban"}},
+            },
+            {
+                "amount": -3.0,
+                "enviFlow": {"flow": {"name": "Water, fresh", "category": "Resource/in water"}},
+            },
+            {
+                "amount": 0.0,
+                "enviFlow": {"flow": {"name": "Sulfur dioxide", "category": "Emission/air"}},
+            },
+        ]
+        totals, nonzero = olca.extract_key_lci(flow_values)
+        self.assertEqual(nonzero, 3)
+        self.assertAlmostEqual(totals["CO2_air_kg"], 12.5)
+        self.assertAlmostEqual(totals["CH4_air_kg"], 0.5)
+        self.assertAlmostEqual(totals["Water_resource_kg"], -3.0)
+
+
+class VerifyModuleTests(unittest.TestCase):
+    def test_canon_sha_and_stratified_readback(self) -> None:
+        self.assertEqual(
+            verify.canon_sha({"b": [1, 2], "a": "x"}),
+            verify.canon_sha({"a": "x", "b": [1, 2]}),
+        )
+        local_docs = {
+            ("processes", "p1"): {"processDataSet": {"id": "p1", "v": 1}},
+            ("flows", "f1"): {"flowDataSet": {"id": "f1", "v": 2}},
+            ("flows", "f2"): {"flowDataSet": {"id": "f2", "v": 3}},
+        }
+        entries = {
+            "processes": [{"id": "p1", "version": "01.00.000"}],
+            "flows": [
+                {"id": "f1", "version": "01.00.000"},
+                {"id": "f2", "version": "01.00.000"},
+            ],
+            "sources": [],
+            "contacts": [],
+        }
+
+        # Exact match
+        pool_ok = db.ReadOnlyPool(
+            _FakeBackendPool(
+                [
+                    [("p1", "01.00.000", {"processDataSet": {"v": 1, "id": "p1"}})],
+                    [
+                        ("f1", "01.00.000", {"flowDataSet": {"id": "f1", "v": 2}}),
+                        ("f2", "01.00.000", {"flowDataSet": {"id": "f2", "v": 3}}),
+                    ],
+                ]
+            )
+        )
+        res_ok = verify.verify_stratified_readback(
+            pool_ok,
+            owner_uid=SYNTHETIC_OWNER_A,
+            entries_by_table=entries,
+            load_local_doc=lambda tbl, e: local_docs[(tbl, str(e["id"]))],
+        )
+        self.assertEqual(res_ok["status"], "PASS")
+        self.assertEqual(res_ok["checked"], 3)
+        self.assertEqual(res_ok["diffs_count"], 0)
+
+        # Detect both sha_mismatch and missing_in_db
+        pool_bad = db.ReadOnlyPool(
+            _FakeBackendPool(
+                [
+                    [("p1", "01.00.000", {"processDataSet": {"id": "p1", "v": 999}})],
+                    [("f1", "01.00.000", {"flowDataSet": {"id": "f1", "v": 2}})],
+                ]
+            )
+        )
+        res_bad = verify.verify_stratified_readback(
+            pool_bad,
+            owner_uid=SYNTHETIC_OWNER_A,
+            entries_by_table=entries,
+            load_local_doc=lambda tbl, e: local_docs[(tbl, str(e["id"]))],
+        )
+        self.assertEqual(res_bad["status"], "FAIL")
+        self.assertEqual(res_bad["diffs_count"], 2)
+        reasons = {d["reason"] for d in res_bad["sample_diffs"]}
+        self.assertEqual(reasons, {"sha_mismatch", "missing_in_db"})
+
+        md = verify.render_report_skeleton(
+            "Sample Report",
+            metadata={"Owner": SYNTHETIC_OWNER_A},
+            sections=[("Summary", verify.render_markdown_table(["K", "V"], [["a", "1"]]))],
+        )
+        self.assertIn("# Sample Report", md)
+        self.assertIn("| K | V |", md)
+
+
+class RetentionModuleTests(unittest.TestCase):
+    def test_readonly_inventory_groups_and_never_deletes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo_root = Path(tmp)
+            ws_root = repo_root / ".foundry" / "workspaces"
+            active_tasks = repo_root / "tasks" / "active"
+            active_tasks.mkdir(parents=True)
+            (active_tasks / "demo-active-20261205.md").write_text(
+                "Workspace: .foundry/workspaces/demo-active-20261205/\n",
+                encoding="utf-8",
+            )
+
+            now = datetime(2026, 12, 6, 12, 0, 0, tzinfo=timezone.utc)
+            old_ts = (now - timedelta(days=40)).timestamp()
+            recent_ts = (now - timedelta(days=2)).timestamp()
+
+            # 1. Active locked workspace
+            d_locked = ws_root / "locked-run-20261101"
+            d_locked.mkdir(parents=True)
+            (d_locked / "run-lock.json").write_text('{"pid": 123}', encoding="utf-8")
+            os.utime(d_locked / "run-lock.json", (old_ts, old_ts))
+            os.utime(d_locked, (old_ts, old_ts))
+
+            # 2. Active task workspace
+            d_active = ws_root / "demo-active-20261205"
+            d_active.mkdir(parents=True)
+            (d_active / "summary_report.json").write_text("{}", encoding="utf-8")
+            os.utime(d_active / "summary_report.json", (old_ts, old_ts))
+            os.utime(d_active, (old_ts, old_ts))
+
+            # 3. Stale candidate requiring manual evidence review
+            d_stale = ws_root / "old-import-20261001"
+            d_stale.mkdir(parents=True)
+            (d_stale / "audit.md").write_text("# evidence\n", encoding="utf-8")
+            os.utime(d_stale / "audit.md", (old_ts, old_ts))
+            os.utime(d_stale, (old_ts, old_ts))
+
+            # 4. Recent workspace
+            d_recent = ws_root / "recent-check-20261205"
+            d_recent.mkdir(parents=True)
+            (d_recent / "notes.txt").write_text("hi", encoding="utf-8")
+            os.utime(d_recent / "notes.txt", (recent_ts, recent_ts))
+            os.utime(d_recent, (recent_ts, recent_ts))
+
+            report = retention.inventory_workspaces(
+                ws_root,
+                repo_root=repo_root,
+                now=now,
+                stale_days=14,
+            )
+            self.assertTrue(report["read_only"])
+            self.assertEqual(report["actions_taken"], [])
+            self.assertEqual(report["directory_count"], 4)
+            self.assertEqual(report["active_protected_count"], 2)
+            self.assertEqual(report["manual_review_candidate_count"], 1)
+
+            by_name = {d["name"]: d for d in report["directories"]}
+            self.assertEqual(by_name["locked-run-20261101"]["disposition_hint"], "retain_active_lock")
+            self.assertEqual(by_name["demo-active-20261205"]["disposition_hint"], "retain_active_task")
+            self.assertEqual(
+                by_name["old-import-20261001"]["disposition_hint"],
+                "manual_review_preserve_evidence_first",
+            )
+            self.assertEqual(by_name["recent-check-20261205"]["disposition_hint"], "retain_recent_activity")
+
+            md = retention.render_retention_markdown(report)
+            self.assertIn("strictly read-only", md)
+            self.assertIn("old-import-20261001", md)
+
+            # Confirm strictly zero deletions occurred.
+            self.assertTrue(d_locked.is_dir())
+            self.assertTrue(d_active.is_dir())
+            self.assertTrue(d_stale.is_dir())
+            self.assertTrue(d_recent.is_dir())
+
+
+class BoundaryContractTests(unittest.TestCase):
+    def test_fusion_lib_contains_zero_write_or_delete_primitives(self) -> None:
+        lib_dir = Path(__file__).resolve().parents[1]
+        forbidden_snippets = (
+            "shutil.rmtree",
+            "os.unlink",
+            "os.remove",
+            "os.rmdir",
+            ".unlink(",
+            ".rmdir(",
+            "@tiangong-lca/cli/dist/src",
+        )
+        uuid_re = re.compile(
+            r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+            re.IGNORECASE,
+        )
+        for py_file in sorted(lib_dir.glob("*.py")):
+            text = py_file.read_text(encoding="utf-8")
+            for snippet in forbidden_snippets:
+                self.assertNotIn(
+                    snippet,
+                    text,
+                    f"Forbidden snippet {snippet!r} found in {py_file.name}",
+                )
+            self.assertIsNone(
+                uuid_re.search(text),
+                f"Hardcoded UUID literal found in {py_file.name}",
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

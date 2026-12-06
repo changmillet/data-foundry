@@ -1,0 +1,112 @@
+"""Strictly read-only shared Python library for Foundry LCA fusion audits and reports."""
+
+from __future__ import annotations
+
+from .db import (
+    ALL_DATASET_TABLES,
+    DATASET_TABLES,
+    ReadOnlyPool,
+    ReadOnlyViolationError,
+    assert_readonly_sql,
+    collect_readonly_proof,
+    discover_table_columns,
+    json_eq_ordered_sql,
+    open_readonly_pool,
+    search_text_nonempty_sql,
+    validate_sql_identifier,
+    verify_connection_readonly_transaction,
+    verify_zero_owner_mutations,
+)
+from .env import (
+    load_console_env,
+    parse_dotenv_file,
+    redact_env_summary,
+    require_owner_user_id,
+    resolve_console_root,
+    resolve_foundry_root,
+    resolve_task_workspace_dir,
+    resolve_workspace_root,
+)
+from .olca import (
+    DEFAULT_ALLOCATION_METHOD,
+    UNIT_TO_REFERENCE_FACTOR,
+    VALID_ALLOCATION_METHODS,
+    extract_key_lci,
+    normalize_reference_flow_amount,
+    resolve_allocation_method,
+    resolve_unit_scale_factor,
+    rpc,
+)
+from .retention import (
+    READ_ONLY_AUDIT,
+    inventory_workspaces,
+    render_retention_markdown,
+)
+from .snapshot import (
+    REF_TYPE_TO_TABLE,
+    ensure_list,
+    get_lang_text,
+    iter_tidas_refs,
+    load_jsonl_gz,
+    sha256_file,
+    write_json_atomic,
+)
+from .verify import (
+    DEFAULT_READBACK_QUOTAS,
+    build_stratified_sample_plan,
+    canon_sha,
+    render_markdown_table,
+    render_report_skeleton,
+    verify_stratified_readback,
+)
+
+READ_ONLY = True
+
+__all__ = [
+    "ALL_DATASET_TABLES",
+    "DATASET_TABLES",
+    "DEFAULT_ALLOCATION_METHOD",
+    "DEFAULT_READBACK_QUOTAS",
+    "READ_ONLY",
+    "READ_ONLY_AUDIT",
+    "REF_TYPE_TO_TABLE",
+    "UNIT_TO_REFERENCE_FACTOR",
+    "VALID_ALLOCATION_METHODS",
+    "ReadOnlyPool",
+    "ReadOnlyViolationError",
+    "assert_readonly_sql",
+    "build_stratified_sample_plan",
+    "canon_sha",
+    "collect_readonly_proof",
+    "discover_table_columns",
+    "ensure_list",
+    "extract_key_lci",
+    "get_lang_text",
+    "inventory_workspaces",
+    "iter_tidas_refs",
+    "json_eq_ordered_sql",
+    "load_console_env",
+    "load_jsonl_gz",
+    "normalize_reference_flow_amount",
+    "open_readonly_pool",
+    "parse_dotenv_file",
+    "redact_env_summary",
+    "render_markdown_table",
+    "render_report_skeleton",
+    "render_retention_markdown",
+    "require_owner_user_id",
+    "resolve_allocation_method",
+    "resolve_console_root",
+    "resolve_foundry_root",
+    "resolve_task_workspace_dir",
+    "resolve_unit_scale_factor",
+    "resolve_workspace_root",
+    "rpc",
+    "search_text_nonempty_sql",
+    "sha256_file",
+    "validate_sql_identifier",
+    "verify_connection_readonly_transaction",
+    "verify_stratified_readback",
+    "verify_zero_owner_mutations",
+    "write_json_atomic",
+]

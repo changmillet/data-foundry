@@ -244,7 +244,7 @@ test("TIDAS runtime expectations accept the reviewed 0.3 contract without admitt
   assert.throws(
     () =>
       parseFoundryTidasRuntimeExpectation(
-        { ...expectation, binary_version: "0.4.0" },
+        { ...expectation, binary_version: "0.4.6" },
         "darwin-arm64",
       ),
     hasCode("runtime_qualification_invalid"),

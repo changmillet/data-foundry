@@ -98,7 +98,7 @@ export function acceptRetainedIdentityStageTarget(
     expectedUserId: context.accountIntent!.userId,
     sessionMode: originalMode,
   });
-  if (qualified.cli.expectation.package_version === "0.4.0") {
+  if (qualified.cli.expectation.package_version === "0.4.6") {
     return readRetainedFoundryEdgeIdentity(
       context,
       target.dataset_type,

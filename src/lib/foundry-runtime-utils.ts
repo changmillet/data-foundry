@@ -16,7 +16,7 @@ import {
 
 const require = createRequire(import.meta.url);
 const tiangongLcaCliPackageName = "@tiangong-lca/cli";
-export const tiangongLcaCliPackageVersion = "0.4.0";
+export const tiangongLcaCliPackageVersion = "0.4.6";
 const tiangongLcaCliBinName = "tiangong-lca";
 const { repoRoot: foundryRepoRoot } = resolveFoundryRuntimePaths(import.meta.url);
 

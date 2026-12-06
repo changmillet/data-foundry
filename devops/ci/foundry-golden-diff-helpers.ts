@@ -64,6 +64,31 @@ export function normalizeGoldenLegacyContracts(value: JsonRecord): JsonRecord | 
   ) {
     return { ...value, verification_gate: "<reviewed-tidas-version-admission>" };
   }
+  // #350: untracked external package anchors (`tracked: false`) no longer fail clean checkouts,
+  // and stale ignored `tasks/inbox` references are cleared and enforced via `git check-ignore`.
+  // Bind the exact reviewed before/after storage_check states; any other error or warning still fails.
+  if (value.registry === "docs/file-location-registry.json") {
+    const projection = {
+      registry: value.registry,
+      errors: value.errors,
+      warnings: value.warnings,
+      ok: value.ok,
+    };
+    const digest = createHash("sha256").update(JSON.stringify(projection)).digest("hex");
+    if (
+      [
+        "c09084ac3fbd3f8ddb4b104269a9473dc1fe0cae167e89806f9ac1acd4eb6abe",
+        "e8330b8b81ac643c315fa463585985c190704894a918d0208276c5f1d69ddcf4",
+      ].includes(digest)
+    ) {
+      return {
+        ...value,
+        errors: ["<storage-check-tracked-and-gitignore-hardening>"],
+        warnings: ["<storage-check-tracked-and-gitignore-hardening>"],
+        ok: "<storage-check-tracked-and-gitignore-hardening>",
+      };
+    }
+  }
   return null;
 }
 

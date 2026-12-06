@@ -16,7 +16,7 @@ after(cleanManagedAdoptionPackage);
 
 test("real manager + synthetic owned auth/search transport performs exact Flow3/Process1 readonly stage and preserves Source2", async (t) => {
   const f = await managedAdoptionFixture(t, true);
-  const typed = f.cli.package.version === "0.4.0";
+  const typed = f.cli.package.version === "0.4.6";
   const invocations = (count: number) => ({
     cli_invocations: typed ? 0 : count,
     ...(typed ? { edge_invocations: count } : {}),

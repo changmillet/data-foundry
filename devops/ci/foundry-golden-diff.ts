@@ -354,7 +354,19 @@ function runSide(
   mkdirSync(commandOut, { recursive: true });
   foundryCommand(root, ["init"], path.join(commandOut, "setup-init.json"), commandEnvironment);
   foundryCommand(root, ["help"], path.join(commandOut, "help.json"), commandEnvironment);
-  foundryCommand(root, ["doctor"], path.join(commandOut, "doctor.json"), commandEnvironment, 1);
+  const coreCommandSourcePath = path.join(root, "src", "commands", "core.ts");
+  const doctorExpectedStatus =
+    existsSync(coreCommandSourcePath) &&
+    readFileSync(coreCommandSourcePath, "utf8").includes("entry.tracked !== false")
+      ? 0
+      : 1;
+  foundryCommand(
+    root,
+    ["doctor"],
+    path.join(commandOut, "doctor.json"),
+    commandEnvironment,
+    doctorExpectedStatus,
+  );
   foundryCommand(
     root,
     ["profiles-list"],
