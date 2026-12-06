@@ -627,10 +627,14 @@
       "current_path": "docs/uslci-upgrade-runbook.md",
       "previous_paths": [],
       "owner": "tiangong-lca-data-foundry",
-      "referenced_by": ["docs/import-profiles/uslci/profile.md", ".docpact/config.yaml"],
+      "referenced_by": [
+        "docs/import-profiles/uslci/profile.md",
+        ".docpact/config.yaml",
+        "reports/uslci-fusion/README.md"
+      ],
       "sensitivity": "non-sensitive runbook; no credentials and no private payloads",
       "tracked": true,
-      "notes": "Stage A/B/C runbook for USLCI v1.2026-09.0 + US Electricity Baseline incremental upgrade and D1-D9 fusion quality assessment (strictly CLI-only writes/deletes)."
+      "notes": "Stage A/B/C runbook for USLCI v1.2026-09.0 + US Electricity Baseline incremental upgrade and D1-D9 fusion quality assessment, including §4 execution record and recorded deviations (#345, #347)."
     },
     {
       "id": "foundry-package-distribution-contract",
@@ -1011,10 +1015,10 @@
       ],
       "sensitivity": "Non-sensitive governance runbook; private BAFU artifacts and credentials remain in ignored local paths.",
       "tracked": true,
-      "notes": "Records the scope-bounded 2026-12-04 human-authorized SQL-lane exception delegated to tiangong-lca-data-console for BAFU owner-draft fusion cleaning and read-only analysis rules."
+      "notes": "Records the scope-bounded 2026-12-04 human-authorized SQL-lane exception delegated to tiangong-lca-data-console for BAFU owner-draft fusion cleaning, read-only analysis rules, and §5 execution record and recorded deviations (#338, #343, #347)."
     }
   ],
-  "lastReviewedCommit": "6d2e43b97680e2d5422939e2f0c03e46deb51850",
-  "lastReviewedNote": "Foundry #338: registered docs/bafu-fusion-runbook.md (tracked referenced_by only) and ignored local .foundry/sessions/ OAuth session directory in .gitignore; general workspace ledger and runtime-cache boundaries remain unchanged.",
-  "lastReviewedAt": "2026-12-05"
+  "lastReviewedCommit": "39ca06bafb61c2fdbecd20d70b14e066facb23af",
+  "lastReviewedNote": "Foundry #347: registered reports/uslci-fusion/README.md in uslci-upgrade-runbook referenced_by, allowlisted reports/uslci-fusion/b5_edge_apply_processes.frozen-source.md in .gitignore to preserve frozen source of historical USLCI Wave 3/4 executor b5_edge_apply_processes.mjs under the zero-JavaScript ratchet, and recorded BAFU/USLCI execution deviations non-precedentially; general workspace ledger and runtime-cache boundaries remain unchanged.",
+  "lastReviewedAt": "2026-12-06"
 }

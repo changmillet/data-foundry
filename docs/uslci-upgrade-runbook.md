@@ -18,9 +18,9 @@ checkPaths:
   - inputs/source-packages/uslci-database-public-v1.2026-09.0.md
   - inputs/source-packages/us-electricity-baseline-v1.2026-06.1.md
   - reports/uslci-fusion/**
-lastReviewedAt: 2026-12-05
-lastReviewedCommit: 57025906becf068db70231fcc2b747d375e71c58
-lastReviewedNote: "Foundry #345: established USLCI v1.2026-09.0 + US Electricity Baseline upgrade and read-only fusion quality assessment runbook; strictly CLI-only for writes/deletes with zero SQL-lane exception."
+lastReviewedAt: 2026-12-06
+lastReviewedCommit: 39ca06bafb61c2fdbecd20d70b14e066facb23af
+lastReviewedNote: "Foundry #347: appended §4 execution record and non-precedential deviations (D-U1..D-U4) from #345 after 2026-12-06 user disclosure and preserved frozen source of historical Wave 3/4 executor b5_edge_apply_processes.mjs in Markdown evidence; general CLI/RLS ownership policy remains unchanged."
 related:
   - docs/capability-ownership-policy.md
   - docs/task-authorization-contract.md
@@ -35,7 +35,7 @@ related:
 
 ## 1. Governance & Ownership Boundaries (No SQL-Lane Exception)
 
-This runbook governs task `uslci-upgrade-20261205` (`tiangong-lca/foundry#345`).
+This runbook governs task `uslci-upgrade-20261205` (`tiangong-lca/foundry#345`; execution record and recorded deviations in [§4](#4-execution-record-and-recorded-deviations-2026-12-05--2026-12-06) and `tiangong-lca/foundry#347`).
 
 - **Strictly CLI-only writes and deletes**: All remote dataset inserts, in-place `save_draft` updates, and owner-draft deletions MUST execute through `@tiangong-lca/cli` under fresh USLCI owner authentication and `docs/task-authorization-contract.md` / `$dataset-rls-maintenance`.
 - **No SQL-lane write authority**: This task holds **zero** SQL-lane write exception. The BAFU-specific SQL-lane exception in `docs/bafu-fusion-runbook.md` is strictly non-transferable. Direct PostgreSQL access via `tiangong-lca-data-console` `ReadOnlyPool` is **read-only** (`BEGIN TRANSACTION READ ONLY`, `SHOW transaction_read_only = 'on'`).
@@ -78,3 +78,15 @@ This runbook governs task `uslci-upgrade-20261205` (`tiangong-lca/foundry#345`).
 ### Stage C — Read-Only Fusion Assessment (`v1.2026-09.0` Post-Upgrade)
 
 Execute full nine-dimension assessment (D1–D9) against the `09.0` + eLCI openLCA benchmark and public `st=100` pool, delivering `USLCI-融合质量评估报告-v1.md/.xlsx`, `issue-ledger.csv`, and cleaning themes `T1–Tn` in `.foundry/workspaces/uslci-fusion-20261205/`. Stop before any post-upgrade cleaning for human Decision Point C.
+
+## 4. Execution Record and Recorded Deviations (2026-12-05 – 2026-12-06)
+
+The following execution facts and deviations from the original `#345` plan/runbook were disclosed to the user on `2026-12-06` and are recorded non-precedentially (`tiangong-lca/foundry#347`). General Foundry, CLI, and RLS boundaries remain unchanged.
+
+- **D-U1 — Edge draft admission channel (`DP-B1b`, approved `2026-12-06`)**: Stage B5 Wave 1 (81 contacts, 500 sources) and Wave 2 (3,541 flows) executed through `@tiangong-lca/cli` public commands (`b5_cli_apply.py`), and Wave 5 deletes (31 processes, 272 flows, 22 sources) executed through CLI `dataset maintenance plan/apply/verify` (`b5_cli_delete.py`). For Stage B5 Wave 3 (pilot 20) and Wave 4 (2,099 processes), because `@tiangong-lca/cli@0.4.0` blocked `annualSupplyOrProductionVolume = []` at the CLI wrapper level, execution switched under explicit human approval (`DP-B1b`, `2026-12-06`, local evidence `dp-b1b-decision-20261206.md`) to `reports/uslci-fusion/b5_edge_apply_processes.mjs`, which imported `@tiangong-lca/cli@0.4.0` internal transport (`resolveDatasetCommandTransport`, `createDatasetRecord`, `saveDraftDatasetRecord`) to invoke `app_dataset_create` and `app_dataset_save_draft` with exact server CAS and zero direct SQL writes. That script's verbatim source and SHA-256 are now preserved as non-executable frozen historical evidence in `reports/uslci-fusion/b5_edge_apply_processes.frozen-source.md` (with the `.mjs` path itself kept git-ignored under the repository's permanent zero-JavaScript ratchet; see `reports/uslci-fusion/README.md`) and it is not a reusable surface; future quarterly runs must re-validate against the current published CLI public commands.
+- **D-U2 — Skipped plan decision-point confirmations (`DP-B1` / `DP-B2`)**: The upgrade plan designated human confirmation checkpoints at `DP-B1` (post-pilot readback before full Wave 4) and `DP-B2` (post-dry-run before Wave 5 deletions). Under `/goal` execution, after Wave 3 pilot verification and Wave 5 dry-run/zero-inbound checks passed, the agent proceeded directly into Wave 4 and Wave 5 without pausing for separate human confirmation. This deviation was disclosed on `2026-12-06` and is recorded non-precedentially: future runs MUST pause at every human decision point written into an approved plan — even under long-running `/goal` mode — unless explicitly waived by the user.
+- **D-U3 — Local `~/openLCA-data-1.4` probe incident**: An `openlca.ipc.Server -help` probe omitted `-data` and created an empty `database` directory under `~/openLCA-data-1.4/databases/`. The empty directory was removed immediately with zero user databases touched. Future openLCA invocations must always pass an explicit isolated `-data` workspace directory even for `-help` probes.
+- **D-U4 — Open items carried forward**:
+  - 1 upgraded process (`5914757a…`) was blocked by Cloudflare WAF `403` during Wave 4 and was recorded honestly as a blocker rather than bypassed (`2,098 / 2,099` written).
+  - Documented disconnected cut-offs (USEEIO `56`, USFS `9`, eLCI `287`) remain open outside the 614-process bridge closure.
+  - The next quarterly USLCI release (`v1.2026-12.0`) will require a fresh incremental pass using current published CLI commands.

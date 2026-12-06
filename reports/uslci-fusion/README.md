@@ -1,0 +1,64 @@
+# USLCI Incremental Upgrade & Fusion Quality Assessment (`reports/uslci-fusion`)
+
+Read-only baseline/post-upgrade fusion quality assessment, local openLCA benchmarking, incremental candidate preparation, and CLI/Edge draft execution scripts for USLCI upgrade tasks (`tiangong-lca/foundry#345`, recorded deviations in `tiangong-lca/foundry#347`).
+
+## Script Inventory
+
+### Shared Utilities
+
+- `_common.py`: Shared read-only DB connection helpers, workspace path resolution, owner fail-closed assertions, and audit-window guards.
+
+### Stage A — Baseline Audit (`v1.2026-03.0`)
+
+- `a1_baseline_and_snapshot.py`: Read-only live catalog check, full USLCI owner-draft snapshot, public `st=100` reference closure, and provenance audit.
+- `a2_olca_benchmark.py`: Resumable local headless openLCA 2.7 IPC batch LCIA (`TRACI 2.1`, `IPCC AR6-100`) and key LCI benchmark runner (reused in Stage B6).
+- `a3_audit_pipeline_defects.py`: Comprehensive offline pipeline defect audit (`D1`–`D9` baseline) on USLCI `v1.2026-03.0`.
+- `a7_matrix_vs_olca.py`: Layered counterfactual matrix vs. openLCA parity and defect-attribution analyzer (reusable for Stage C `D4`/`D5`/`D6`).
+- `a9_build_stage_a_report.py`: Consolidated Stage A pipeline audit report generator.
+
+### Stage B — Incremental Upgrade (`v1.2026-09.0` + eLCI `1.2026-06.1`)
+
+- `b1_merge_source_09_elci.py`: Assembles the frozen, reference-closed merged openLCA JSON-LD package combining USLCI `v1.2026-09.0` and the 614-process US Electricity Baseline closure.
+- `b3_b4_materialize_candidates.py`: Materializes upgraded candidates, incremental delta ledger (`INSERT` / in-place `UPDATE` / `NOOP` / `DELETE`), and topology fixes.
+- `b4_elementary_flow_resolver.py`: Deterministic elementary flow resolver plus GHG, dimension, and medium guards.
+- `b4_ai_ef_matcher.py`: Multi-engine AI matching and adversarial verification harness for ambiguous elementary flows.
+- `b4_classification_and_location.py`: Deterministic ISIC Rev.5, CPC 2.1, ILCD location, and support convergence decisions.
+- `b4_verify_candidates_offline.py`: Fail-closed offline pre-write verification gate (dual TIDAS schemas, reference closure, matrix readiness).
+- `b5_prepare_auth_and_pilot.py`: Generates fresh `<= 24h` task-authorization grant metadata and selects the 20-process pilot scope.
+- `b5_patch_18_public_flow_collisions.py`: Pre-Wave-3 patch converging 18 public `st=100` flow UUID collisions to direct public reuse.
+- `b5_patch_processes_unknown_annual_and_refyear.py`: Pre-Wave-3 patch applying honest `process-metadata-unknown-annual.v1` normalization and fixing 55 sentinel reference years.
+- `b5_cli_apply.py`: Phased, resumable CLI remote write executor (zero SQL writes; executed Wave 1 support rows and Wave 2 flows).
+- `b5_edge_apply_processes.frozen-source.md`: Frozen audit evidence containing the verbatim source and SHA-256 (`19c74a0d593a86a7a0f69f71c200567d6498b08da92f01fa072236ed986416f2`) of the historical Wave 3 (pilot 20) and Wave 4 (2,099 processes) Edge draft executor (`b5_edge_apply_processes.mjs`, which remains git-ignored under the zero-JavaScript ratchet). **See Frozen Historical Evidence Notice below.**
+- `b5_cli_delete.py`: CLI dataset maintenance deletion wave (`dataset maintenance plan/apply/verify`) with all-owner, all-state zero-inbound proof.
+- `b7_live_verify.py`: Post-write live verification, 120-row bit-level readback, protected `st=100` asset guard, and trace audit.
+
+### Stage C — Post-Upgrade Assessment
+
+- `c1_stage_c_audit_and_parity.py`: Read-only post-upgrade `D1`–`D9` fusion quality assessment and live DB vs. openLCA `09.0` parity verification.
+- `c2_build_stage_c_deliverables.py`: Generates `USLCI-融合质量评估报告-v1` (Markdown + Excel) and `issue-ledger.csv`.
+
+## Frozen Historical Evidence Notice (`b5_edge_apply_processes.mjs`)
+
+`b5_edge_apply_processes.mjs` is the historical, task-bound executor that performed Stage B5 Wave 3 and Wave 4 (`2,099` processes, `2,098` written and `1` blocked by Cloudflare WAF) under explicit human approval (`DP-B1b`, `2026-12-06`) by importing `@tiangong-lca/cli@0.4.0` internal transport modules (`dist/src/lib/dataset/command.js`, `dist/src/lib/validation/process-payload-validation.js`) with zero direct SQL writes.
+
+- Its verbatim source (`374` lines) and exact SHA-256 (`19c74a0d593a86a7a0f69f71c200567d6498b08da92f01fa072236ed986416f2`) are preserved in [`b5_edge_apply_processes.frozen-source.md`](b5_edge_apply_processes.frozen-source.md); the `.mjs` file itself remains git-ignored because this repository enforces a permanent zero-JavaScript ratchet (`test/unit/toolchain-contract.test.mts`, `test/unit/zero-javascript-ratchet.test.mts`).
+- This archive is **frozen audit evidence** of what executed during `tiangong-lca/foundry#345` — **not** an executable or reusable Foundry surface or precedent for importing CLI internals.
+- Future quarterly USLCI runs (e.g. `v1.2026-12.0`) MUST re-validate against the current published `@tiangong-lca/cli` public commands instead of invoking or copying this script directly.
+
+## Ownership & Boundaries
+
+- Follows the `reports/bafu-fusion/` reporting layout in `foundry`.
+- Database reads use `ReadOnlyPool` from `$LCA_DATA_CONSOLE_ROOT/workflows/database-change/adapters/` inside `BEGIN TRANSACTION READ ONLY` with `SHOW transaction_read_only = 'on'` asserted, `sslmode=verify-full`, and concurrency `<= 3`.
+- No SQL-lane write authority exists for USLCI. All remote mutations execute under authenticated USLCI OAuth identity with zero `state_code = 100` or cross-owner writes.
+- All generated snapshots, ledgers, reports, and checkpoints write exclusively to git-ignored `.foundry/workspaces/uslci-fusion-20261205/`.
+- Governance rules, execution record, and recorded deviations live in [`docs/uslci-upgrade-runbook.md`](../../docs/uslci-upgrade-runbook.md) (local task notes in ignored `tasks/active/uslci-upgrade-20261205.md`).
+
+## Required Environment
+
+```bash
+export LCA_WORKSPACE_ROOT=/path/to/workspace
+export LCA_DATA_CONSOLE_ROOT=/path/to/tiangong-lca-data-console
+export USLCI_OWNER_USER_ID=5c784552-09a5-43dc-b704-b96ed3239ecd
+```
+
+Load read-only database connection variables from `$LCA_DATA_CONSOLE_ROOT/.env.main.local` in the shell before invoking read-only analysis scripts (`set -a; . "$LCA_DATA_CONSOLE_ROOT/.env.main.local"; set +a`). Never echo, log, or commit credential values.

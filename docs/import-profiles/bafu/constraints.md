@@ -219,6 +219,7 @@ related:
 
 - BAFU 导入行应保持源语言内容。不得在数据库导入前生成额外多语言文本，也不得把缺少中文作为导入 blocker。
 - 不使用机器翻译 API，也不通过给某个 LLM key 的方式批量机翻。
+- 上述禁止针对导入阶段；导入完成后的 owner-draft 中文本地化属于独立任务，必须有显式人类授权、按记录完整上下文（非逐字段直译）、审校与抽检门禁和外部模型数据处理登记；`2026-12-05` `#343` 的执行记录及偏差见 `docs/bafu-fusion-runbook.md` §5。
 - 对 dataset `name` 这类结构化字段，必须把同一 `name` 组内的 `baseName`、`treatmentStandardsRoutes`、`mixAndLocationTypes`、`functionalUnitFlowProperties` 一起作为上下文进入 source-language name-plan 判断；输出仍按对应 `field_path` 写回单个字段。
 - 可写支撑数据集也必须使用同一套 source-language name-plan evidence 流程，不能回退到脚本词表翻译或正则拼接。`source` / `contact` 继续走普通 support curation；profile-authorized account-local `unitgroup` / `flowproperty` 走独立候选 registry、单位证据和 owner-draft 维护合同，不能冒充 public canonical cache。
 - 远端写入 source/contact support rows 必须使用 `tiangong-lca dataset save-draft --type auto --commit` 或 profile 指定的官方 support commit handoff。account-local unitgroup/flowproperty 只能使用专用 current-user owner-draft 命令；两类路径都必须保留 schema validation、curation lineage、计划 hash、数据库审计和 readback 到 stage 8 checkpoint。不得使用 Foundry-local writer 或直接表写。
