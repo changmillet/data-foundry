@@ -16,7 +16,7 @@ import { workflowFixture } from "../fixtures/foundry-public-workflow.ts";
 import { runRetainedFoundryTests } from "../helpers/retained-foundry-runtime.mts";
 import { resolveInstalledTiangongLcaCliPackage } from "../../src/lib/foundry-runtime-utils.ts";
 
-const typed = resolveInstalledTiangongLcaCliPackage().packageVersion === "0.4.0";
+const typed = resolveInstalledTiangongLcaCliPackage().packageVersion === "0.4.6";
 
 for (const kind of [
   "spawn_error",

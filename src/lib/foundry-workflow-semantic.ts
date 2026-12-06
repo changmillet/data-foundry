@@ -391,7 +391,7 @@ export async function applyFoundrySemanticInput(
           const repaired = path.join(output, type, "repaired.rows.jsonl");
           const patch = path.join(output, type, "collected-patches.json");
           const directory = path.join(output, type, "apply");
-          const typed = qualified.cli.expectation.package_version === "0.4.0";
+          const typed = qualified.cli.expectation.package_version === "0.4.6";
           const typedResult = typed
             ? applyFoundryTypedAuthoringPatch(context, qualified, temporary, {
                 type,

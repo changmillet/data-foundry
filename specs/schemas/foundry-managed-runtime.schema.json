@@ -29,7 +29,7 @@
           "const": "tiangong-lca.cli-runtime-expectation.v1"
         },
         "package_version": {
-          "const": "0.4.0"
+          "const": "0.4.6"
         },
         "platform": {
           "$ref": "#/$defs/platform"

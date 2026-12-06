@@ -95,7 +95,7 @@ test("qualified context owner accepts the registered Unicode task path directly"
   assert.equal(assessed.status, "completed");
   const assessmentArtifacts = (await runtime.inspectTask()).artifacts;
   assert.ok(assessmentArtifacts.some((item) => item.path.endsWith("/foundry-assessment.json")));
-  if (qualified.cli.expectation.package_version === "0.4.0") {
+  if (qualified.cli.expectation.package_version === "0.4.6") {
     const projected = assessmentArtifacts.find((item) =>
       item.path.endsWith("/flow-qa-report.json"),
     );
@@ -251,7 +251,7 @@ const legacyQueueVariants = [
   "manifest-edited",
   "blocker-edited",
 ] as const;
-const localQueue = resolveInstalledTiangongLcaCliPackage().packageVersion === "0.4.0";
+const localQueue = resolveInstalledTiangongLcaCliPackage().packageVersion === "0.4.6";
 if (localQueue)
   test("the original CLI rejects all unbound child queue reports before indexing", (t) =>
     runRetainedFoundryTests(
@@ -624,7 +624,7 @@ test("assessment records one row set at a time and cannot finalize partial cover
   assert.equal(firstQueue.length, 1, "the first assessed set owns its queue snapshot");
   if (
     qualifyFoundryRuntime(firstContext, runtimeSelection).cli.expectation.package_version ===
-    "0.4.0"
+    "0.4.6"
   ) {
     const manifest = JSON.parse(
       fs.readFileSync(path.resolve(context.taskRoot!, firstQueue[0].path), "utf8"),
@@ -665,7 +665,7 @@ test("assessment records one row set at a time and cannot finalize partial cover
   assert.equal(completed.assessmentComplete, true);
   if (
     qualifyFoundryRuntime(secondContext, runtimeSelection).cli.expectation.package_version ===
-    "0.4.0"
+    "0.4.6"
   ) {
     const process = completed.assessment?.value.sets.find((set) => set.type === "process");
     assert.ok(typeof process?.cli_validation_report === "string");
@@ -856,7 +856,7 @@ test("public semantic submission rejects stale evidence and re-assesses only suc
   const { root, facade } = workflowFixture(t, false, "missing-name");
   const id = "44444444-4444-4444-8444-444444444444";
   const good = flowRow(id);
-  if (resolveInstalledTiangongLcaCliPackage().packageVersion === "0.4.0") {
+  if (resolveInstalledTiangongLcaCliPackage().packageVersion === "0.4.6") {
     const { finalizationProcessFixture } = await import("../fixtures/finalization-process.ts");
     const complete = finalizationProcessFixture().flow as unknown as typeof good;
     complete.flowDataSet.flowInformation.dataSetInformation["common:UUID"] = id;
@@ -1377,7 +1377,7 @@ test("source-evidence resume prepares an indexed SDK context before semantic wor
   };
   assert.equal(report.status, "completed");
   assert.equal(report.type, "flow");
-  const typed = resolveInstalledTiangongLcaCliPackage().packageVersion === "0.4.0";
+  const typed = resolveInstalledTiangongLcaCliPackage().packageVersion === "0.4.6";
   const contextFiles = typed ? ["manifest", "result"] : ["ai_context_json"];
   for (const key of ["schema", "methodology", "ruleset", ...contextFiles]) {
     const file = report.files[key];

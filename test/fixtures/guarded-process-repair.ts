@@ -42,7 +42,7 @@ export async function verifyGuardedUpdate(
   mode: "update" | "no-change" | "preflight-refusals" | "approval-refusals" = "update",
   scientific?: ScientificRepairQaConfiguration,
 ) {
-  if (resolveInstalledTiangongLcaCliPackage().packageVersion !== "0.4.0")
+  if (resolveInstalledTiangongLcaCliPackage().packageVersion !== "0.4.6")
     return t.skip("requires the exact published CLI 0.4 candidate");
   const { root, workspace, facadeOptions } = workflowFixture(t);
   const account = finalizationProcessAccount;

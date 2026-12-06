@@ -142,7 +142,7 @@ export async function runFoundryWorkflowIdentity(
       }
       const runDir = path.join(outDir, "run");
       const edgeResult =
-        qualified.cli.expectation.package_version === "0.4.0"
+        qualified.cli.expectation.package_version === "0.4.6"
           ? await runFoundryEdgeIdentityPreflight(
               context,
               qualified,

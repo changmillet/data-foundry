@@ -345,3 +345,116 @@ test("workspace map reports the canonical workspace sibling directories", async 
     });
   });
 });
+
+test("storageCheck rejects git-ignored referenced_by paths and allows untracked external anchors", async () => {
+  const factory = await loadFactory();
+  withTempRoot((root) => {
+    writeFixtureRepository(root);
+    fs.writeFileSync(path.join(root, ".gitignore"), "tasks/*\n!tasks/README.md\ninputs/*\n");
+    const initResult = spawnSync("git", ["init", "-q"], { cwd: root, encoding: "utf8" });
+    assert.equal(initResult.status, 0, initResult.stderr);
+
+    fs.writeFileSync(
+      path.join(root, "docs/file-location-registry.json"),
+      `${JSON.stringify(
+        {
+          entries: [
+            {
+              id: "untracked-package",
+              status: "active",
+              current_path: "inputs/external/openlca.json",
+              tracked: false,
+              referenced_by: ["WORKFLOW.md"],
+            },
+            {
+              id: "ignored-ref-entry",
+              status: "active",
+              current_path: "WORKFLOW.md",
+              tracked: true,
+              referenced_by: ["tasks/inbox/ignored-task.md"],
+            },
+          ],
+        },
+        null,
+        2,
+      )}\n`,
+    );
+
+    const commands = createHarness(root, factory);
+    const report = commands.storageCheck();
+    assert.equal(report.ok, false);
+    assert.deepEqual(report.errors, [
+      "ignored-ref-entry: referenced_by path is git-ignored: tasks/inbox/ignored-task.md",
+    ]);
+    assert.deepEqual(report.warnings, []);
+  });
+});
+
+test("doctor and storageCheck surface a non-blocking workspace_cli_version_drift warning when sibling cli differs", async () => {
+  const factory = await loadFactory();
+  withTempRoot((outer) => {
+    const workspace = path.join(outer, "workspace");
+    const foundryDir = path.join(workspace, "foundry");
+    const cliDir = path.join(workspace, "cli");
+    fs.mkdirSync(foundryDir, { recursive: true });
+    fs.mkdirSync(cliDir, { recursive: true });
+    fs.writeFileSync(path.join(workspace, ".gitmodules"), "");
+    writeFixtureRepository(foundryDir);
+    fs.writeFileSync(
+      path.join(foundryDir, "docs/file-location-registry.json"),
+      `${JSON.stringify(
+        {
+          entries: [
+            {
+              id: "workflow",
+              status: "active",
+              current_path: "WORKFLOW.md",
+              referenced_by: ["WORKFLOW.md"],
+            },
+          ],
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    fs.writeFileSync(
+      path.join(foundryDir, "package.json"),
+      `${JSON.stringify({ name: "@tiangong-lca/foundry", dependencies: { "@tiangong-lca/cli": "0.4.0" } })}\n`,
+    );
+    fs.writeFileSync(
+      path.join(cliDir, "package.json"),
+      `${JSON.stringify({ name: "@tiangong-lca/cli", version: "0.4.6" })}\n`,
+    );
+
+    withEnvironment({ FOUNDRY_LCA_WORKSPACE_ROOT: workspace }, () => {
+      const commands = createHarness(foundryDir, factory);
+      const storage = commands.storageCheck();
+      assert.equal(storage.ok, true);
+      assert.deepEqual(storage.errors, []);
+      assert.equal(Array.isArray(storage.warnings), true);
+      assert.match(
+        String((storage.warnings as string[])[0] ?? ""),
+        /workspace_cli_version_drift:.*0\.4\.6.*0\.4\.0/u,
+      );
+
+      const doctorReport = commands.doctor();
+      const doctorWarnings = doctorReport.warnings as Array<Record<string, unknown>>;
+      assert.equal(Array.isArray(doctorWarnings), true);
+      assert.equal(doctorWarnings.length, 1);
+      assert.equal(doctorWarnings[0]?.code, "workspace_cli_version_drift");
+      assert.equal(doctorWarnings[0]?.blocking, false);
+      assert.equal(doctorWarnings[0]?.pinned_version, "0.4.0");
+      assert.equal(doctorWarnings[0]?.sibling_version, "0.4.6");
+
+      // Matching version clears the drift warning cleanly.
+      fs.writeFileSync(
+        path.join(foundryDir, "package.json"),
+        `${JSON.stringify({ name: "@tiangong-lca/foundry", dependencies: { "@tiangong-lca/cli": "0.4.6" } })}\n`,
+      );
+      const alignedStorage = commands.storageCheck();
+      assert.equal(alignedStorage.ok, true);
+      assert.deepEqual(alignedStorage.warnings, []);
+      assert.equal(commands.doctor().warnings, undefined);
+    });
+  });
+});

@@ -35,15 +35,17 @@ from scipy import sparse
 from scipy.sparse.linalg import splu
 
 FOUNDRY_ROOT = Path(__file__).resolve().parents[2]
-CONSOLE_ROOT = _common.resolve_console_root()
-for p in (
-    str(Path(__file__).resolve().parent),
-    str(CONSOLE_ROOT / "workflows/database-change/contracts"),
-):
-    if p not in sys.path:
-        sys.path.insert(0, p)
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
 
 import _common  # noqa: E402
+
+CONSOLE_ROOT = _common.resolve_console_root()
+_CONSOLE_CONTRACTS_DIR = str(CONSOLE_ROOT / "workflows/database-change/contracts")
+if _CONSOLE_CONTRACTS_DIR not in sys.path:
+    sys.path.insert(0, _CONSOLE_CONTRACTS_DIR)
+
 import validate_matrix_readiness as vmr  # type: ignore[import-not-found]  # noqa: E402
 
 SRC_ROOT = FOUNDRY_ROOT / "inputs/National_Renewable_Energy_Laboratory-USLCI_Database_Public"

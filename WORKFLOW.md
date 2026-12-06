@@ -47,8 +47,8 @@ policy:
   required_multilang_english_before_write: true
   preserve_source_language_variants: true
 lastReviewedAt: 2026-12-06
-lastReviewedCommit: 39ca06bafb61c2fdbecd20d70b14e066facb23af
-lastReviewedNote: "Foundry #347: recorded non-precedential BAFU (#338/#343) and USLCI (#345) execution deviations and preserved frozen source of historical USLCI Wave 3/4 executor b5_edge_apply_processes.mjs in Markdown evidence; general task order, gate sequence and runtime skill policy remain unchanged."
+lastReviewedCommit: 106be3bff7cdbd6cd2046803dd09b2956e82ad94
+lastReviewedNote: "Foundry #350: reviewed CLI 0.4.6 alignment, strictly read-only reports/_fusion_lib/ and reports/run.sh, hardened storage:check, and docs/workspace-retention-policy.md; general task order, gate sequence and runtime skill policy remain unchanged."
 ---
 
 You are working on a TianGong LCA data import task.

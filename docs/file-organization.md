@@ -15,9 +15,9 @@ checkPaths:
   - docs/file-organization.md
   - docs/file-location-registry.json
   - test/unit/zero-javascript-ratchet.test.mts
-lastReviewedAt: 2026-11-20
-lastReviewedCommit: 1d94c0ec9baf4cd352d8c4f8eaaebffb40510ad2
-lastReviewedNote: "Reviewed Foundry #223 preparation consuming complete owning CLI 0.1.27 validation, exact candidate/Flow bindings and published Toolkit 0.3.4 applicable coverage; authorization and no-replay boundaries remain unchanged. Foundry source version stays 0.1.16 pending a separate release. Foundry #298: reviewed two exclusive Windows retained-suite partitions, source-bound dual timing inputs, conservative execution classes and dynamic class/file caps. Canonical weights, other platforms, original tests/deadlines, source/plan guards and ordinary qualification/publishing authority remain unchanged; modeled feasibility is not a passing Windows result."
+lastReviewedAt: 2026-12-06
+lastReviewedCommit: 106be3bff7cdbd6cd2046803dd09b2956e82ad94
+lastReviewedNote: "Foundry #350: linked docs/workspace-retention-policy.md for .foundry/workspaces/ retention audits, cleared stale ignored tasks/inbox refs in docs/file-location-registry.json, and enforced git check-ignore in storage:check; repository placement rules remain unchanged."
 ---
 
 # Repository File Organization
@@ -32,7 +32,7 @@ Before creating or moving a file, classify it by role:
 - task records: `tasks/inbox`, `tasks/active`, `tasks/done`
 - reusable task templates: `tasks/templates`
 - safe source inputs: `inputs/<kind>/`
-- private or large runtime outputs: `.foundry/workspaces/<task-id>/`
+- private or large runtime outputs: `.foundry/workspaces/<task-id>/` (governed by [`docs/workspace-retention-policy.md`](workspace-retention-policy.md))
 - reusable policies and operator guides: `docs/`
 - executable contracts and schemas: `specs/`
 - local utilities: `scripts/`

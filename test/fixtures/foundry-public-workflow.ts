@@ -2459,7 +2459,7 @@ export async function verifyDependentScopes(t: TestContext, support: boolean) {
     readbacks: string[] = [],
     remote = new Set<string>(support ? supportFixtureReferences.map((item) => item.id) : []);
   const edge =
-    resolveInstalledTiangongLcaCliPackage().packageVersion === "0.4.0"
+    resolveInstalledTiangongLcaCliPackage().packageVersion === "0.4.6"
       ? await installEdgeDraftFixture(t, {
           project: account.project_ref,
           user: account.user_id,

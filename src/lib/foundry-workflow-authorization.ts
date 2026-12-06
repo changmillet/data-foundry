@@ -463,7 +463,7 @@ export async function recordFoundryWorkflowAuthorization(
       const edgeType = request.datasetType;
       if (
         commands.commit &&
-        qualified.cli.expectation.package_version === "0.4.0" &&
+        qualified.cli.expectation.package_version === "0.4.6" &&
         isFoundryEdgeDraftType(edgeType)
       ) {
         const finalizePath = resolveFoundryOutput(
@@ -562,7 +562,7 @@ export async function recordFoundryWorkflowAuthorization(
         }),
         inputFile,
       );
-      if (qualified.cli.expectation.package_version === "0.4.0") {
+      if (qualified.cli.expectation.package_version === "0.4.6") {
         const contract = captureFoundryInput(request.executionContract!.path);
         const preparation = captureFoundryInput(request.repairPreparation!.path);
         readFoundryInput(context, preparation.path);

@@ -175,7 +175,7 @@ test("preseedResolutionReuseDecisions seeds SHA-bound reuse decisions and valida
       },
       targetAccount: {
         projectRef: "proj-test",
-        userId: "5c784552-09a5-43dc-b704-b96ed3239ecd",
+        userId: "11111111-2222-4333-8444-555555555555",
       },
       entries: [
         {
@@ -245,7 +245,7 @@ test("preseedResolutionReuseDecisions seeds SHA-bound reuse decisions and valida
         index,
         options: {
           expectedProjectRef: "proj-test",
-          expectedUserId: "5c784552-09a5-43dc-b704-b96ed3239ecd",
+          expectedUserId: "11111111-2222-4333-8444-555555555555",
         },
       }),
     );
@@ -273,7 +273,7 @@ test("preseedResolutionReuseDecisions seeds SHA-bound reuse decisions and valida
         datasetVersion: "00.00.001",
         targetSha256: targetReusedSha,
         expectedProjectRef: "proj-test",
-        expectedUserId: "5c784552-09a5-43dc-b704-b96ed3239ecd",
+        expectedUserId: "11111111-2222-4333-8444-555555555555",
       },
     );
     assert.equal(validated.ok, true);

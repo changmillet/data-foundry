@@ -28,7 +28,7 @@ export async function verifyDraftCreation(
   mode: "create" | "reuse" | "current-rows" | "mixed" = "create",
   mismatch?: "trace" | "other-content",
 ) {
-  if (resolveInstalledTiangongLcaCliPackage().packageVersion !== "0.4.0")
+  if (resolveInstalledTiangongLcaCliPackage().packageVersion !== "0.4.6")
     return t.skip("requires the exact published CLI candidate");
   const reuse = mode === "reuse";
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });

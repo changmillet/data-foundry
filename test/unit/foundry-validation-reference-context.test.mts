@@ -151,7 +151,7 @@ test("the selected CLI keeps real SDK allocation outcomes for projected exact ev
     import.meta.dirname,
     "../../node_modules/@tiangong-lca/cli/bin/tiangong-lca.js",
   );
-  if (packageVersion === "0.4.0") {
+  if (packageVersion === "0.4.6") {
     const { verifyManagedAllocationConsumer } =
       await import("../helpers/managed-allocation-consumer.mts");
     await verifyManagedAllocationConsumer(root, packageVersion, (argv) =>

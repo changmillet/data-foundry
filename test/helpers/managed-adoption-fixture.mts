@@ -370,7 +370,7 @@ export async function managedAdoptionFixture(t: TestContext, syntheticTransport 
       '#!/usr/bin/env node\nimport {runManagedAuthOwnerFixture} from "./managed-auth-owner-cli.js";\nif (!runManagedAuthOwnerFixture(process.argv.slice(2))) { const {runFromBin} = await import("./managed-real-cli.js"); process.exitCode = await runFromBin(); }\n',
     );
     fs.chmodSync(path.join(bin, "tiangong-lca.js"), 0o755);
-    if (cliVersion === "0.4.0") {
+    if (cliVersion === "0.4.6") {
       const foundry = path.join(app, "node_modules/@tiangong-lca/foundry");
       const entry = path.join(foundry, "package-dist/src/package-entry.js");
       const descriptor = path.join(foundry, "package-dist/assets/foundry-package-descriptor.json");

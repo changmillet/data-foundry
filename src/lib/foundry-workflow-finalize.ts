@@ -246,7 +246,7 @@ export async function finalizeFoundryWorkflow(
         );
       const needsIdentity = ["flow", "process"].includes(set.type);
       let identityIndex = state.identity?.value.index;
-      const typed = qualified.cli.expectation.package_version === "0.4.0";
+      const typed = qualified.cli.expectation.package_version === "0.4.6";
       if (!typed && needsIdentity && typeof identityIndex === "string") {
         const prepared = workflowObject(
           owners.preflight.runDatasetIdentityPreflightRequestsBuild({

@@ -23,8 +23,8 @@ import { workflowFixture } from "../fixtures/foundry-public-workflow.ts";
 import { flowRow } from "../fixtures/row-builders.ts";
 
 test("a CLI 0.4 task binds its existing Edge identity observations to the Foundry review stage", async (t) => {
-  if (resolveInstalledTiangongLcaCliPackage().packageVersion !== "0.4.0")
-    return t.skip("requires the exact CLI 0.4.0 candidate");
+  if (resolveInstalledTiangongLcaCliPackage().packageVersion !== "0.4.6")
+    return t.skip("requires the exact CLI 0.4.6 candidate");
   const { root, workspace, facade, runtimeSelection } = workflowFixture(t);
   const makeAuth = () =>
     testAuthIdentityReceipt({
