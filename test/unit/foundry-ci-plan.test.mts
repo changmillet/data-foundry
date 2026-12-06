@@ -382,6 +382,43 @@ test("PR CI selects docs-only, pr-fast, version-only, and full modes fail-closed
     "docs/../src/dev-cli.ts",
   ])
     assert.equal(isFoundryDocsOnlyPath(nonDocs), false, nonDocs);
+
+  assert.equal(
+    selectFoundryCiMode(
+      "pull_request",
+      undefined,
+      { release: false, changedPaths: ["package.json", "pnpm-lock.yaml"] },
+      { dependabotPr: true },
+    ),
+    "pr-fast",
+  );
+  assert.equal(
+    selectFoundryCiMode(
+      "pull_request",
+      undefined,
+      { release: false, changedPaths: ["package.json", "pnpm-lock.yaml"] },
+      { dependabotPr: true, forceFull: true },
+    ),
+    "full",
+  );
+  assert.equal(
+    selectFoundryCiMode(
+      "pull_request",
+      undefined,
+      { release: false, changedPaths: ["package.json", "pnpm-workspace.yaml"] },
+      { dependabotPr: true },
+    ),
+    "full",
+  );
+  assert.equal(
+    selectFoundryCiMode(
+      "workflow_call",
+      "a".repeat(40),
+      { release: false, changedPaths: ["package.json", "pnpm-lock.yaml"] },
+      { dependabotPr: true },
+    ),
+    "full",
+  );
 });
 
 test("version gate never admits dependency changes, mixed source or changed document bodies", () => {
