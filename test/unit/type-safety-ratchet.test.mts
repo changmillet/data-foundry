@@ -113,7 +113,7 @@ describe("CLI compatibility capability helper", () => {
       assert.equal(isRetainedIdentityPreflightCliVersion(version), true);
       assert.equal(isRetainedIdentityPreflightCliVersion(`  ${version}  `), false);
     }
-    assert.equal(isRetainedIdentityPreflightCliVersion("0.4.0"), false);
+    assert.equal(isRetainedIdentityPreflightCliVersion("0.4.6"), false);
     assert.equal(isRetainedIdentityPreflightCliVersion("0.1.21"), false);
     assert.equal(isRetainedIdentityPreflightCliVersion(""), false);
     assert.equal(isRetainedIdentityPreflightCliVersion(null), false);
@@ -122,16 +122,16 @@ describe("CLI compatibility capability helper", () => {
     for (const spec of RETAINED_IDENTITY_PREFLIGHT_CLI_PACKAGE_SPECS) {
       assert.equal(isRetainedIdentityPreflightCliPackageSpec(spec), true);
     }
-    assert.equal(isRetainedIdentityPreflightCliPackageSpec("@tiangong-lca/cli@0.4.0"), false);
+    assert.equal(isRetainedIdentityPreflightCliPackageSpec("@tiangong-lca/cli@0.4.6"), false);
     assert.equal(isRetainedIdentityPreflightCliPackageSpec("other-pkg@0.1.28"), false);
     assert.equal(isRetainedIdentityPreflightCliPackageSpec(null), false);
   });
 
-  test("identifies typed v0.4.0 CLI runtimes by exact package version", () => {
-    assert.equal(TYPED_V4_CLI_PACKAGE_VERSION, "0.4.0");
-    assert.equal(isTypedV4CliRuntime("0.4.0"), true);
+  test("identifies typed v0.4.6 CLI runtimes by exact package version", () => {
+    assert.equal(TYPED_V4_CLI_PACKAGE_VERSION, "0.4.6");
+    assert.equal(isTypedV4CliRuntime("0.4.6"), true);
     assert.equal(isTypedV4CliRuntime("0.1.28"), false);
-    assert.equal(isTypedV4CliRuntime("@tiangong-lca/cli@0.4.0"), false);
+    assert.equal(isTypedV4CliRuntime("@tiangong-lca/cli@0.4.6"), false);
     assert.equal(isTypedV4CliRuntime(null), false);
     assert.equal(isTypedV4CliRuntime(undefined), false);
   });

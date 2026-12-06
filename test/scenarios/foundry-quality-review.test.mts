@@ -537,7 +537,7 @@ test("reviewed finalization repeats the exact QA reference scope of a mixed loca
   const temporary = path.join(f.root, "final-qa-runtime");
   fs.mkdirSync(temporary);
   let qa: Record<string, unknown>;
-  if (qualified.cli.expectation.package_version === "0.4.0") {
+  if (qualified.cli.expectation.package_version === "0.4.6") {
     qa = runFoundryTypedDatasetQa(
       context,
       qualified,

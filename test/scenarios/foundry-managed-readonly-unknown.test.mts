@@ -20,7 +20,7 @@ test("real managed subprocess preserves UNKNOWN after interrupted synthetic read
   const first = (await f.run(f.launch, args, "foundry", f.authEnvironment)).operation;
   assert.equal(first.status, "needs_input", JSON.stringify(first));
   const firstStage = managedExplicitStage(first);
-  const typed = f.cli.package.version === "0.4.0";
+  const typed = f.cli.package.version === "0.4.6";
   assert.equal(firstStage.new_cli_execution, typed ? false : null);
   if (typed) assert.equal(firstStage.execution_transport, "edge");
   f.setControl({ query: "manual" });

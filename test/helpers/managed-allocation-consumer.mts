@@ -27,7 +27,7 @@ export async function verifyManagedAllocationConsumer(
   packageVersion: string,
   run: (argv: string[]) => Promise<Result>,
 ) {
-  const typed = packageVersion === "0.4.0";
+  const typed = packageVersion === "0.4.6";
   const original = JSON.parse(
     fs.readFileSync(new URL("../fixtures/managed-allocation-input.json", import.meta.url), "utf8"),
   ) as { payload: Json; context: { flow_documents: Json[] } };

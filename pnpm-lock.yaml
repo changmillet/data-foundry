@@ -11,8 +11,8 @@ importers:
   .:
     dependencies:
       "@tiangong-lca/cli":
-        specifier: 0.4.0
-        version: 0.4.0
+        specifier: 0.4.6
+        version: 0.4.6
     devDependencies:
       "@types/node":
         specifier: 24.19.2
@@ -408,18 +408,18 @@ packages:
       "@opentelemetry/api":
         optional: true
 
-  "@tiangong-lca/cli@0.4.0":
+  "@tiangong-lca/cli@0.4.6":
     resolution:
       {
-        integrity: sha512-vhsQ8OGe0EbaF0LNicbXYoB52HH63djufsWDDa9XOEqNWWT43gMTuDESrJpWsUoU0xfPD//HU+++735wttgkgQ==,
+        integrity: sha512-egVlKRcO7MekCl0VU3Cabh/cW6QvunNSXz/c6snAVy9rJ8dIbjeYJlMrp6QI5WQBizmjodlDCzalAc4y8Bwq3A==,
       }
     engines: { node: ">=24.19.0 <25", pnpm: 11.24.0 }
     hasBin: true
 
-  "@tiangong-lca/tidas-sdk@0.8.0":
+  "@tiangong-lca/tidas-sdk@0.9.0":
     resolution:
       {
-        integrity: sha512-oXgtAo2yRRrojEwIpbNK6VjDS/rxWmZWIJ+KJ/eUqtH7LzPEXfYpEntnUbcHGe6D4DVVGGFXdPK0PeKaGGsHiA==,
+        integrity: sha512-xjJC9bGAq08PcSL8pghPRqbK18nPuzRQHGaWBTgBnLKEfawdFR31FFAUWTqgUd9XaEIj0A29JrxRFtoNSwe34w==,
       }
     engines: { node: 24.19.0 }
 
@@ -1251,14 +1251,14 @@ snapshots:
       "@supabase/realtime-js": 2.114.0
       "@supabase/storage-js": 2.114.0
 
-  "@tiangong-lca/cli@0.4.0":
+  "@tiangong-lca/cli@0.4.6":
     dependencies:
       "@supabase/supabase-js": 2.114.0
-      "@tiangong-lca/tidas-sdk": 0.8.0
+      "@tiangong-lca/tidas-sdk": 0.9.0
     transitivePeerDependencies:
       - "@opentelemetry/api"
 
-  "@tiangong-lca/tidas-sdk@0.8.0":
+  "@tiangong-lca/tidas-sdk@0.9.0":
     dependencies:
       jsonschema: 1.5.0
       xmltodict: 1.0.5

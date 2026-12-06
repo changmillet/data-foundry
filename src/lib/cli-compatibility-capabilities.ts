@@ -2,7 +2,7 @@
  * Typed CLI runtime and cross-version compatibility capability predicates.
  *
  * Centralizes retained legacy CLI identity-preflight / manual-review diagnostic
- * allowlists and typed v0.4.0 CLI capability checks so proof, recovery, and
+ * allowlists and typed v0.4.6 CLI capability checks so proof, recovery, and
  * finalization modules do not duplicate hardcoded package version strings.
  */
 
@@ -15,7 +15,7 @@ export const RETAINED_IDENTITY_PREFLIGHT_CLI_PACKAGE_SPECS: readonly string[] =
     (version) => `${RETAINED_IDENTITY_PREFLIGHT_CLI_PACKAGE_NAME}@${version}`,
   );
 
-export const TYPED_V4_CLI_PACKAGE_VERSION = "0.4.0" as const;
+export const TYPED_V4_CLI_PACKAGE_VERSION = "0.4.6" as const;
 
 export function isRetainedIdentityPreflightCliVersion(version: unknown): boolean {
   return (

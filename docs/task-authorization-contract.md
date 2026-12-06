@@ -29,8 +29,8 @@ checkPaths:
   - test/unit/task-authorization.test.mts
   - test/unit/task-profile-authority.test.mts
   - test/scenarios/foundry-execution-admission.test.mts
-lastReviewedAt: 2026-11-27
-lastReviewedCommit: 029c33c276ed633a36163813df5e53ff5782f779
+lastReviewedAt: 2026-12-06
+lastReviewedCommit: 106be3bff7cdbd6cd2046803dd09b2956e82ad94
 related:
   - docs/architecture.md
   - docs/safety-policy.md

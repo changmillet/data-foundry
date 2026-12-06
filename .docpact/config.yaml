@@ -1,8 +1,8 @@
 version: 1
 layout: repo
-lastReviewedAt: "2026-12-04"
-lastReviewedCommit: "6d2e43b97680e2d5422939e2f0c03e46deb51850"
-lastReviewedNote: "Foundry #338: added docs/bafu-fusion-runbook.md to docInventory and foundry-import-profile-contract triggers for the scoped 2026-12-04 BAFU fusion SQL-lane exception; general governance rules remain unchanged."
+lastReviewedAt: "2026-12-06"
+lastReviewedCommit: "106be3bff7cdbd6cd2046803dd09b2956e82ad94"
+lastReviewedNote: "Foundry #350: added docs/workspace-retention-policy.md to docInventory and foundry-workspace-ledger-contract alongside read-only reports/_fusion_lib/, CLI 0.4.6 alignment, and storage:check hardening."
 
 catalog:
   repos:
@@ -219,6 +219,7 @@ docInventory:
     - docs/countable-product-functional-unit-design.md
     - docs/codex-stop-hook.md
     - docs/file-organization.md
+    - docs/workspace-retention-policy.md
     - docs/workspace-project-map.md
     - docs/agent-harness-cli-comparison.md
     - docs/data-governance-loop.md
@@ -944,6 +945,8 @@ rules:
         kind: runtime-cache-boundary
       - path: docs/file-location-registry.json
         kind: file-location-registry
+      - path: docs/workspace-retention-policy.md
+        kind: workspace-retention-policy
       - path: docs/foundry-task-contracts.md
         kind: workspace-ledger-contract
       - path: docs/runtime-skill-management.md
@@ -951,6 +954,8 @@ rules:
     requiredDocs:
       - path: docs/file-location-registry.json
         mode: review_or_update
+      - path: docs/workspace-retention-policy.md
+        mode: must_exist
       - path: docs/foundry-task-contracts.md
         mode: must_exist
       - path: docs/runtime-skill-management.md

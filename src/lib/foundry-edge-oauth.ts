@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { FoundryContextError } from "./foundry-runtime-context.ts";
 import type { FoundryPublicOAuthConfiguration } from "./foundry-authentication-environment.ts";
 
-// The existing public TianGong CLI registration used by the released CLI 0.4.0.
+// The existing public TianGong CLI registration used by the released CLI 0.4.6.
 const officialOrigin = "https://qgzvkongdjqiiamzbbts.supabase.co";
 const officialClient = "1837c6d3-3c9d-48e0-bbf7-b532b78f9f76";
 const defaultCallback = "http://127.0.0.1:49191/oauth/callback";

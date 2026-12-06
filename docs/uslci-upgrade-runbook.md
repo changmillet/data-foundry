@@ -19,7 +19,7 @@ checkPaths:
   - inputs/source-packages/us-electricity-baseline-v1.2026-06.1.md
   - reports/uslci-fusion/**
 lastReviewedAt: 2026-12-06
-lastReviewedCommit: 106be3bff7cdbd6cd2046803dd09b2956e82ad94
+lastReviewedCommit: 5304c57ec378ad565fb8c478c0a53195ec45d08d
 lastReviewedNote: "Foundry #347: appended §4 execution record and non-precedential deviations (D-U1..D-U4) from #345 after 2026-12-06 user disclosure and preserved frozen source of historical Wave 3/4 executor b5_edge_apply_processes.mjs in Markdown evidence; general CLI/RLS ownership policy remains unchanged. Foundry #349: documented Stage D / T4 full-database Chinese (zh) localization workflow (reports/uslci-fusion/zh_p1–zh_p5) covering 6,234 active st=0 rows across all 6 tables with zero SQL writes, exact (table,id,version) locks, tidas-sdk exact exchange flow-name parity, Codex gpt-6.2-sol (low) primary translation, and DeepSeek Harness cross-model semantic QA."
 related:
   - docs/capability-ownership-policy.md

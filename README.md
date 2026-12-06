@@ -29,8 +29,8 @@ checkPaths:
   - specs/import-profiles.json
   - test/unit/zero-javascript-ratchet.test.mts
 lastReviewedAt: 2026-12-06
-lastReviewedCommit: 106be3bff7cdbd6cd2046803dd09b2956e82ad94
-lastReviewedNote: "Foundry #347: recorded non-precedential BAFU (#338/#343) and USLCI (#345) execution deviations and preserved frozen source of historical USLCI Wave 3/4 executor b5_edge_apply_processes.mjs in Markdown evidence; public runtime, qualification, authorization and release boundaries remain unchanged."
+lastReviewedCommit: 5304c57ec378ad565fb8c478c0a53195ec45d08d
+lastReviewedNote: "Foundry #350: added strictly read-only reports/_fusion_lib/ and reports/run.sh, aligned @tiangong-lca/cli to 0.4.6 with sibling drift warning, hardened storage:check, and added docs/workspace-retention-policy.md; public runtime, qualification, authorization and release boundaries remain unchanged."
 ---
 
 # TianGong LCA Data Foundry

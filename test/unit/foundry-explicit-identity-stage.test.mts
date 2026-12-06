@@ -16,7 +16,7 @@ import { explicitIdentityStageFixture } from "../fixtures/explicit-identity-stag
 import { runRetainedFoundryTests } from "../helpers/retained-foundry-runtime.mts";
 import { resolveInstalledTiangongLcaCliPackage } from "../../src/lib/foundry-runtime-utils.ts";
 
-const typed = resolveInstalledTiangongLcaCliPackage().packageVersion === "0.4.0";
+const typed = resolveInstalledTiangongLcaCliPackage().packageVersion === "0.4.6";
 const originalSuite = ["test/unit/foundry-explicit-identity-stage.test.mts"];
 
 function invocations(count: number) {

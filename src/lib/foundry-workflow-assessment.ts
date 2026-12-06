@@ -356,7 +356,7 @@ export function assessFoundryWorkflowRows(
             args.push("--external-flow-ref", external.file);
           }
           const currentQueueDir = queueDir;
-          if (qualified.cli.expectation.package_version === "0.4.0") {
+          if (qualified.cli.expectation.package_version === "0.4.6") {
             const report = buildFoundryCurationQueue({
               processes: processes.file,
               flows: selectedSets.find((set) => set.type === "flow")?.file as string | undefined,
@@ -468,7 +468,7 @@ export function assessFoundryWorkflowRows(
               }
             | undefined;
           let validationProjection: Record<string, unknown> | undefined;
-          const typed = qualified.cli.expectation.package_version === "0.4.0";
+          const typed = qualified.cli.expectation.package_version === "0.4.6";
           const datasetType = set.type;
           const qaDir = path.join(output, datasetType, "qa");
           const processReferenceFiles =

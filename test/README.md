@@ -19,8 +19,8 @@ checkPaths:
   - specs/ci/**
   - specs/module-budgets.json
   - test/**
-lastReviewedAt: 2026-12-05
-lastReviewedCommit: 6d2e43b97680e2d5422939e2f0c03e46deb51850
+lastReviewedAt: 2026-12-06
+lastReviewedCommit: 106be3bff7cdbd6cd2046803dd09b2956e82ad94
 lastReviewedNote: "R4.5: dehydrated historical per-PR/wave changelog narratives into docs/archive/delivery-review-history.md while retaining authoritative test directory layout, naming, commands, permanent ratchets, CI partition contract, and native scientific repair qualification."
 ---
 

@@ -185,7 +185,7 @@ export async function verifyFoundryReferences(
   if (current.verified) return current.result!.value;
   const scope = current.scope;
   if (!scope) invalid("No current canonical reference partition exists.");
-  const typed = qualified.cli.expectation.package_version === "0.4.0";
+  const typed = qualified.cli.expectation.package_version === "0.4.6";
   const actor = typed ? await createFoundryEdgeActor(context, qualified, authentication) : null;
   if (!actor) verifyFoundryRuntimeIdentity(context, authentication, process.env, qualified);
   for (const fact of scope.sources) readFoundryInput(context, fact.path);

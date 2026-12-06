@@ -573,8 +573,8 @@
       "owner": "tiangong-lca-data-foundry",
       "referenced_by": [
         "docs/uslci-import-runbook.md",
-        "docs/import-profiles/uslci/profile.md",
-        "tasks/inbox/external-import-20260612-uslci.md"
+        "docs/uslci-upgrade-runbook.md",
+        "docs/import-profiles/uslci/profile.md"
       ],
       "sensitivity": "non-sensitive checksums, counts, and public source URLs",
       "tracked": true,
@@ -590,7 +590,7 @@
       "referenced_by": [
         "specs/import-profiles.json",
         "docs/import-profiles/uslci/profile.md",
-        "tasks/inbox/external-import-20260612-uslci.md"
+        "docs/uslci-upgrade-runbook.md"
       ],
       "sensitivity": "non-sensitive runbook; no credentials and no private payloads",
       "tracked": true,
@@ -1016,9 +1016,42 @@
       "sensitivity": "Non-sensitive governance runbook; private BAFU artifacts and credentials remain in ignored local paths.",
       "tracked": true,
       "notes": "Records the scope-bounded 2026-12-04 human-authorized SQL-lane exception delegated to tiangong-lca-data-console for BAFU owner-draft fusion cleaning, read-only analysis rules, and §5 execution record and recorded deviations (#338, #343, #347)."
+    },
+    {
+      "id": "workspace-retention-policy",
+      "status": "active",
+      "classification": "workspace-retention-policy",
+      "current_path": "docs/workspace-retention-policy.md",
+      "previous_paths": [],
+      "owner": "tiangong-lca-data-foundry",
+      "task_id": "350",
+      "referenced_by": [
+        "docs/file-organization.md",
+        "reports/_fusion_lib/README.md",
+        ".docpact/config.yaml"
+      ],
+      "sensitivity": "Non-sensitive retention policy; contains no credentials or private payloads.",
+      "tracked": true,
+      "notes": "Defines `.foundry/workspaces/` ownership, evidence-preservation-before-cleanup, non-age-based disposability, and read-only retention auditing via `reports/_fusion_lib/retention.py`."
+    },
+    {
+      "id": "fusion-lib-readme",
+      "status": "active",
+      "classification": "readonly-reporting-library-doc",
+      "current_path": "reports/_fusion_lib/README.md",
+      "previous_paths": [],
+      "owner": "tiangong-lca-data-foundry",
+      "task_id": "350",
+      "referenced_by": [
+        "docs/workspace-retention-policy.md",
+        "docs/capability-ownership-policy.md"
+      ],
+      "sensitivity": "Non-sensitive documentation for strictly read-only Python reporting helpers.",
+      "tracked": true,
+      "notes": "Documents the strictly read-only shared Python reporting library (`reports/_fusion_lib/`), locked `uv` environment, and `reports/run.sh` launcher."
     }
   ],
-  "lastReviewedCommit": "39ca06bafb61c2fdbecd20d70b14e066facb23af",
-  "lastReviewedNote": "Foundry #347: registered reports/uslci-fusion/README.md in uslci-upgrade-runbook referenced_by, allowlisted reports/uslci-fusion/b5_edge_apply_processes.frozen-source.md in .gitignore to preserve frozen source of historical USLCI Wave 3/4 executor b5_edge_apply_processes.mjs under the zero-JavaScript ratchet, and recorded BAFU/USLCI execution deviations non-precedentially; general workspace ledger and runtime-cache boundaries remain unchanged.",
+  "lastReviewedCommit": "106be3bff7cdbd6cd2046803dd09b2956e82ad94",
+  "lastReviewedNote": "Foundry #350: cleared stale ignored tasks/inbox references, added git check-ignore enforcement to storage-check, registered docs/workspace-retention-policy.md and reports/_fusion_lib/README.md, and allowlisted strictly read-only reports/_fusion_lib and reports/run.sh in .gitignore.",
   "lastReviewedAt": "2026-12-06"
 }

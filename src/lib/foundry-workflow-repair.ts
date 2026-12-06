@@ -171,7 +171,7 @@ export async function prepareFoundryRepair(
     });
     try {
       if (scope.scientific) {
-        if (qualified.cli.expectation.package_version !== "0.4.0")
+        if (qualified.cli.expectation.package_version !== "0.4.6")
           failRepair(
             "repair_scientific_runtime_unsupported",
             "Scientific repair requires the qualified typed Process runtime.",
@@ -210,7 +210,7 @@ export async function prepareFoundryRepair(
           affected_processes: diagnostic.affected_processes,
         });
       }
-      if (qualified.cli.expectation.package_version === "0.4.0") {
+      if (qualified.cli.expectation.package_version === "0.4.6") {
         const root = path.join(temporary, "edge-repair");
         fs.mkdirSync(root, { mode: 0o700 });
         stagedTrees.push({ name: "edge-repair", directory: root });

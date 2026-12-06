@@ -242,19 +242,26 @@ export function planFoundryWindowsShards(
   const scenario = Object.fromEntries(
     files.map((file) => [file, observed[file] ?? durations[file] ?? 1]),
   );
+  const retainedCount = (s: { files: string[] }) => s.files.filter((f) => retained.has(f)).length;
+  const remainingRetainedSlots = (s: { files: string[] }) =>
+    Math.min(cap - retainedCount(s), fileCap - s.files.length);
+  let remainingRetained = [...retained].length;
   for (const item of [...weighted].sort(
     (a, b) =>
-      Number(retained.has(b.file)) - Number(retained.has(a.file)) ||
       Math.max(b.seconds, scenario[b.file]) - Math.max(a.seconds, scenario[a.file]) ||
+      Number(retained.has(b.file)) - Number(retained.has(a.file)) ||
       (a.file < b.file ? -1 : a.file > b.file ? 1 : 0),
   )) {
     if (exclusive.has(item.file)) continue;
+    const isRetained = retained.has(item.file);
+    const totalRetainedSlots = other.reduce((sum, s) => sum + remainingRetainedSlots(s), 0);
     const choices = other
-      .filter(
-        (s) =>
-          s.files.length < fileCap &&
-          (!retained.has(item.file) || s.files.filter((f) => retained.has(f)).length < cap),
-      )
+      .filter((s) => {
+        if (s.files.length >= fileCap) return false;
+        if (isRetained) return retainedCount(s) < cap;
+        const drop = fileCap - s.files.length <= cap - retainedCount(s) ? 1 : 0;
+        return totalRetainedSlots - drop >= remainingRetained;
+      })
       .map((s) => {
         const formal = foundryTestWallSeconds([...s.files, item.file], durations, concurrency);
         const measured = foundryTestWallSeconds([...s.files, item.file], scenario, concurrency);
@@ -270,6 +277,7 @@ export function planFoundryWindowsShards(
     if (!choices.length) throw new Error("Windows execution-class capacity is exhausted.");
     choices[0].shard.files.push(item.file);
     choices[0].shard.estimatedSeconds += item.seconds;
+    if (isRetained) remainingRetained -= 1;
   }
   return shards.map((s) => {
     const estimatedWallSeconds = foundryTestWallSeconds(s.files, durations, concurrency);

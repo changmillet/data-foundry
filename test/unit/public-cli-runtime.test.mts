@@ -66,7 +66,7 @@ test("the installed CLI advertises the dataset contracts used by managed Foundry
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const env = createFoundryIsolatedChildEnvironment({ tempRoot: root });
   const bin = fileURLToPath(import.meta.resolve("@tiangong-lca/cli/bin/tiangong-lca.js"));
-  const typed = describeCliRuntime().package.version === "0.4.0";
+  const typed = describeCliRuntime().package.version === "0.4.6";
   const calls = typed
     ? [
         {
