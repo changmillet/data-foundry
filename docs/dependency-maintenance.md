@@ -15,8 +15,8 @@ checkPaths:
   - .github/dependabot.yml
   - .github/workflows/quality-gate.yml
   - docs/dependency-maintenance.md
-lastReviewedAt: 2026-11-15
-lastReviewedCommit: c870f4fd2066c65a7e90d581e89bd18e4b5f22f0
+lastReviewedAt: 2026-12-06
+lastReviewedCommit: 8d4e5f20959b9c6f6eed410eda2273c263b65c97
 lastReviewedNote: "Foundry #275 version-coupling slice: reviewed deployment-owned installed entry selection, read-only discovery and existing managed task bindings; no scientific, data-schema, dependency-version or authorization changes."
 ---
 
