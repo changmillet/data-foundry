@@ -19,8 +19,8 @@ checkPaths:
   - inputs/source-packages/us-electricity-baseline-v1.2026-06.1.md
   - reports/uslci-fusion/**
 lastReviewedAt: 2026-12-06
-lastReviewedCommit: 39ca06bafb61c2fdbecd20d70b14e066facb23af
-lastReviewedNote: "Foundry #347: appended §4 execution record and non-precedential deviations (D-U1..D-U4) from #345 after 2026-12-06 user disclosure and preserved frozen source of historical Wave 3/4 executor b5_edge_apply_processes.mjs in Markdown evidence; general CLI/RLS ownership policy remains unchanged."
+lastReviewedCommit: 5304c57ec378ad565fb8c478c0a53195ec45d08d
+lastReviewedNote: "Foundry #347: appended §4 execution record and non-precedential deviations (D-U1..D-U4) from #345 after 2026-12-06 user disclosure and preserved frozen source of historical Wave 3/4 executor b5_edge_apply_processes.mjs in Markdown evidence; general CLI/RLS ownership policy remains unchanged. Foundry #349: documented Stage D / T4 full-database Chinese (zh) localization workflow (reports/uslci-fusion/zh_p1–zh_p5) covering 6,234 active st=0 rows across all 6 tables with zero SQL writes, exact (table,id,version) locks, tidas-sdk exact exchange flow-name parity, Codex gpt-6.2-sol (low) primary translation, and DeepSeek Harness cross-model semantic QA."
 related:
   - docs/capability-ownership-policy.md
   - docs/task-authorization-contract.md
@@ -90,3 +90,19 @@ The following execution facts and deviations from the original `#345` plan/runbo
   - 1 upgraded process (`5914757a…`) was blocked by Cloudflare WAF `403` during Wave 4 and was recorded honestly as a blocker rather than bypassed (`2,098 / 2,099` written).
   - Documented disconnected cut-offs (USEEIO `56`, USFS `9`, eLCI `287`) remain open outside the 614-process bridge closure.
   - The next quarterly USLCI release (`v1.2026-12.0`) will require a fresh incremental pass using current published CLI commands.
+
+## 5. Stage D — T4 Full-Database Chinese (`zh`) Localization (`tiangong-lca/foundry#349` / `USLCI-C-004`)
+
+Authorized under explicit user `DP-T4` decision (`2026-12-06`, local evidence `user-decision-t4-20261206.md` + `task-authorization-t4-20261206.json`, `sql_lane_authorized = false`).
+
+- **Zero SQL Writes & Transport Boundaries**:
+  - `contacts (81)`, `sources (500)`, `flows (3,541)`: `@tiangong-lca/cli@0.4.0` public CLI `dataset <type> save` with exact server CAS `expectedContent`.
+  - `unitgroups (6)`, `flowproperties (8)`, `processes (2,098)`: official OAuth RLS Edge Function `app_dataset_save_draft` via `@tiangong-lca/cli@0.4.0` `saveDraftDatasetRecord` with exact server CAS `expectedJsonOrdered` (`ruleVerification: true` for UG/FP; `ruleVerification: false` under bounded `process-metadata-unknown-annual.v1` + live `assertProcessFlowNameWriteAdmission` & `assertProcessAllocationWriteAdmission` for processes). All runtime `.mjs` helpers stay inside the gitignored private workspace `zh_localization/bin/` (preserving Foundry's permanent zero-JavaScript ratchet).
+- **Exact `(table, id, version)` Active Scope (`6,234` rows)**: Hard-blocks the `3` protected `st=100` assets and excludes `6` exact legacy tuples (`5` inbound-protected `03.0` rows + Cloudflare WAF 403 blocked `processes/5914757a@01.00.000`; retains upgraded `flows/4624deff@01.00.001`).
+- **Pure `zh` Overlay & SDK Flow-Name Parity**: `strip_zh_canonical(after) == strip_zh_canonical(before)` (`0` non-`zh` diffs, `0` numerical/topological diffs, zero `common:synonyms` backfill). Synchronizes all `378,351` process exchanges to exact `@tiangong-lca/tidas-sdk@0.8.0` `composeFlowName` output (`97.30%` bilingual `en+zh`; `10,216` refs to `134` `en`-only public `st=100` flows preserved exact `en`-only and documented for T3/public-pool maintenance).
+- **Reusable Scripts (`reports/uslci-fusion/zh_p*.py`)**:
+  - `zh_p1_snapshot_and_profile.py` (read-only snapshot, `PASS_ZERO_USLCI_MUTATIONS`, exact scope freeze)
+  - `zh_p2_glossary_and_rules.py` & `zh_p2_translate_full_context.py` (USLCI/eLCI glossary, concurrency benchmark, `codex exec -m gpt-6.2-sol -c model_reasoning_effort="low"` at empirically optimal `workers=32`, SQLite WAL checkpoint & repair)
+  - `zh_p3_assemble_and_verify.py` & `zh_p3b_semantic_qa_deepseek.py` (parallelized 5-layer offline + Node SDK verification `0` failures + 100-sample independent DeepSeek Harness cross-model QA `DEFECT = 0`)
+  - `zh_p4_execute_zero_sql_waves.py` (pre-image backups, Wave 0 Pilot `344/344` bit-exact readback, causal Waves 1–6 `6,234/6,234` `0` failures)
+  - `zh_p5_live_verify_and_report.py` (read-only 8-gate live DB verification, `120/120` bit-exact readback, LibreOffice-audited XLSX + MD report).

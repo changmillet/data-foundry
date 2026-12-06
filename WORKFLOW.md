@@ -47,7 +47,7 @@ policy:
   required_multilang_english_before_write: true
   preserve_source_language_variants: true
 lastReviewedAt: 2026-12-06
-lastReviewedCommit: 106be3bff7cdbd6cd2046803dd09b2956e82ad94
+lastReviewedCommit: 5304c57ec378ad565fb8c478c0a53195ec45d08d
 lastReviewedNote: "Foundry #350: reviewed CLI 0.4.6 alignment, strictly read-only reports/_fusion_lib/ and reports/run.sh, hardened storage:check, and docs/workspace-retention-policy.md; general task order, gate sequence and runtime skill policy remain unchanged."
 ---
 
