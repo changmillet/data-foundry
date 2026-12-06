@@ -8,6 +8,7 @@ import {
   validateBoundExecutionManifest,
   validateIdentityPreflightExecution,
 } from "../identity-preflight-proof.ts";
+import { validateBoundSeedExecutionProof } from "../identity-preflight-seed-proof.ts";
 import type { AuthIdentityReceipt, IdentityPreflightBinding } from "../identity-preflight-proof.ts";
 import { createFileArtifactFact, createFoundryCommandSpec } from "../foundry-command-spec.ts";
 import {
@@ -362,6 +363,7 @@ export function createIdentityPreflightRunCommands(deps: IdentityPreflightRunDep
         "outputs",
         "foundry-identity-preflight-execution.json",
       );
+      const seedProofFile = path.join(outputDir, "outputs", "foundry-identity-preflight-seed.json");
       const resultCacheEntryDir = identityPreflightResultCacheEntryDir(
         resultCacheDir,
         executionBinding.binding_sha256,
@@ -437,6 +439,40 @@ export function createIdentityPreflightRunCommands(deps: IdentityPreflightRunDep
           }
         } catch {
           // Existing bytes without a valid exact binding must be executed again.
+        }
+      }
+      if (onlyPending && reportFile && fileExists(reportFile) && fileExists(seedProofFile)) {
+        try {
+          const seededReportText = fs.readFileSync(reportFile, "utf8");
+          const seedProof = readJson(seedProofFile);
+          if (
+            validateBoundSeedExecutionProof(seedProof, {
+              requestText,
+              reportText: seededReportText,
+              datasetType,
+              datasetId,
+              datasetVersion,
+              targetSha256: declaredTargetSha256,
+              expectedProjectRef: executionBinding.account?.project_ref ?? expectedProjectRef,
+              expectedUserId: executionBinding.account?.user_id ?? expectedUserId,
+            }).ok
+          ) {
+            const seededReport = JSON.parse(seededReportText);
+            if (!reusablePositiveIdentityReport(seededReport)) {
+              throw new Error("seeded identity evidence must be a positive reuse decision");
+            }
+            resultRows.push({
+              ...baseRow,
+              status: "skipped_bound_resolution_seed",
+              cli_exit_code: null,
+              report_status: seededReport.status ?? null,
+              decision: seededReport.decision ?? null,
+              seed_proof_file: repoRelativeMaybe(seedProofFile),
+            });
+            return;
+          }
+        } catch {
+          // Invalid or drifted seed proofs fail closed and fall through to live CLI search.
         }
       }
       if (dryRun) {

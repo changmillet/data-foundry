@@ -263,6 +263,9 @@ export function buildIdentityPreflightRunCounts({
     ).length,
     skipped_bound_execution: resultRows.filter((row) => row.status === "skipped_bound_execution")
       .length,
+    skipped_bound_resolution_seed: resultRows.filter(
+      (row) => row.status === "skipped_bound_resolution_seed",
+    ).length,
     skipped_existing_report: resultRows.filter((row) => row.status === "skipped_existing_report")
       .length,
     failed: failedRows.length,

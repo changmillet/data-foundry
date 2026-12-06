@@ -26,8 +26,8 @@ checkPaths:
   - specs/module-budgets.json
   - specs/import-profiles.json
   - test/README.md
-lastReviewedAt: 2026-11-27
-lastReviewedCommit: 921ac4898dc62873e5abf84e6435aa32ce907bff
+lastReviewedAt: 2026-12-06
+lastReviewedCommit: 57025906becf068db70231fcc2b747d375e71c58
 lastReviewedNote: "Foundry #306: retired completed historical JS-to-TS wave migration scaffolding tests in favor of zero-javascript-ratchet and toolchain-contract, and added stat-guarded immutable component digest caching; navigation owners and runtime boundaries remain unchanged."
 ---
 

@@ -1,5 +1,6 @@
 import path from "node:path";
 import { validateIdentityPreflightEvidence } from "../../identity-preflight-proof.ts";
+import { validateBoundSeedExecutionProof } from "../../identity-preflight-seed-proof.ts";
 import { validateIdentityPreflightRecoveryEvidence } from "../../identity-preflight-recovery-proof.ts";
 import { readJsonLinesIfExists, resolveArtifactPath } from "./artifact-inputs.ts";
 import { sha256Json } from "./hash-utils.ts";
@@ -198,7 +199,32 @@ export function readIdentityPreflightIndexRow(
       asText(typedRow.expected_project_ref ?? typedRow.expectedProjectRef) || null,
     expectedUserId: asText(typedRow.expected_user_id ?? typedRow.expectedUserId) || null,
   });
-  const completedResult = result && executionEvidence.ok ? result : null;
+  let completedResult = result && executionEvidence.ok ? result : null;
+  if (!completedResult && result && resultPath && !typedRow.recovery_manifest_file) {
+    const seedProofPath = path.join(
+      path.dirname(resultPath),
+      "foundry-identity-preflight-seed.json",
+    );
+    const seedProof = fileExists(seedProofPath)
+      ? readJsonIfExists<IdentityPreflightJsonRecord>(seedProofPath)
+      : null;
+    if (
+      seedProof &&
+      validateBoundSeedExecutionProof(seedProof, {
+        requestText,
+        reportText: resultText,
+        datasetType,
+        datasetId,
+        datasetVersion,
+        targetSha256: asText(targetSha256),
+        expectedProjectRef:
+          asText(typedRow.expected_project_ref ?? typedRow.expectedProjectRef) || null,
+        expectedUserId: asText(typedRow.expected_user_id ?? typedRow.expectedUserId) || null,
+      }).ok
+    ) {
+      completedResult = result;
+    }
+  }
   // Candidate files are convenience exports and are not covered by the bound
   // execution manifest. Downstream semantic evidence comes only from the
   // manifest-bound identity-decision report.

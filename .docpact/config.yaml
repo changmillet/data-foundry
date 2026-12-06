@@ -224,6 +224,7 @@ docInventory:
     - docs/data-governance-loop.md
     - docs/symphony-adaptation.md
     - docs/bafu-fusion-runbook.md
+    - docs/uslci-upgrade-runbook.md
     - docs/archive/delivery-review-history.md
     - specs/data-foundry-service.md
     - specs/workspace-capability-adapters.md
@@ -385,6 +386,8 @@ rules:
         kind: bafu-import-runbook
       - path: docs/bafu-fusion-runbook.md
         kind: bafu-fusion-runbook
+      - path: docs/uslci-upgrade-runbook.md
+        kind: uslci-upgrade-runbook
     requiredDocs:
       - path: specs/import-profiles.json
         mode: must_exist
