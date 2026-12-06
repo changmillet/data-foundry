@@ -21,8 +21,8 @@ checkPaths:
   - src/commands/**
   - src/lib/**
 lastReviewedAt: 2026-12-06
-lastReviewedCommit: 57025906becf068db70231fcc2b747d375e71c58
-lastReviewedNote: "Foundry #287: reviewed the four eligible development-tool updates and complete unchanged lock graph during formatting; native/source qualification, compiler and public-runtime closure, cache inputs, credential and publishing authority remain unchanged. Foundry #296: reviewed ordinary GitHub Windows shard host observations, source/plan/partition/run binding, null omissions and failed/cancelled/signalled evidence after the original elapsed snapshot. Test qualification, public runtime, task/skill ownership, credentials and publisher authority remain unchanged. Foundry #298: reviewed two exclusive Windows retained-suite partitions, source-bound dual timing inputs, conservative execution classes and dynamic class/file caps. Canonical weights, other platforms, original tests/deadlines, source/plan guards and ordinary qualification/publishing authority remain unchanged; modeled feasibility is not a passing Windows result."
+lastReviewedCommit: 39ca06bafb61c2fdbecd20d70b14e066facb23af
+lastReviewedNote: "Foundry #347: noted non-precedential BAFU execution deviation from the tiangong-lca-data-console delegation (recorded in docs/bafu-fusion-runbook.md §5); general capability ownership, CLI/RLS, qualification and publishing boundaries remain unchanged."
 ---
 
 # Capability Ownership Policy
@@ -144,7 +144,7 @@ Use this order before adding code:
 4. If the change is a fast-moving external source-evidence extraction or retrieval workflow, consume it as a runtime `pnpm dlx skills@latest` dependency and record the resolved ref instead of copying it into Foundry.
 5. If the change depends on database, Edge Function, Rust tidas, SDK, or schema internals, route it to that owning repo.
 
-Bad-import cleanup and redo must be routed to `tiangong-lca dataset maintenance plan/apply/verify` plus the `$dataset-rls-maintenance` skill. Foundry may store the maintenance scope, plan, and verification reports in the task workspace, but must not own direct delete logic, service-role access, or broad current-account cleanup filters. A task-specific, human-authorized SQL-lane exception for BAFU owner-draft fusion cleaning (`bafu-fusion-quality-20261204`, `tiangong-lca/foundry#338`, authorized `2026-12-04`) delegates SQL execution to `tiangong-lca-data-console` under `docs/bafu-fusion-runbook.md` without adding direct database write capabilities to Foundry or changing this rule for any other task.
+Bad-import cleanup and redo must be routed to `tiangong-lca dataset maintenance plan/apply/verify` plus the `$dataset-rls-maintenance` skill. Foundry may store the maintenance scope, plan, and verification reports in the task workspace, but must not own direct delete logic, service-role access, or broad current-account cleanup filters. A task-specific, human-authorized SQL-lane exception for BAFU owner-draft fusion cleaning (`bafu-fusion-quality-20261204`, `tiangong-lca/foundry#338`, authorized `2026-12-04`) delegates SQL execution to `tiangong-lca-data-console` under `docs/bafu-fusion-runbook.md` without adding direct database write capabilities to Foundry or changing this rule for any other task. Actual BAFU execution deviated from this delegation by using Foundry-local executors (`#338`, `#343`); that deviation is recorded non-precedentially in `docs/bafu-fusion-runbook.md` §5, and this rule remains unchanged for all tasks.
 
 When unsure, keep the foundry implementation as a thin adapter or stub, stop at dry-run/curation, and create a follow-up task with an explicit `owner_project`.
 

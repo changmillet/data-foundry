@@ -33,8 +33,8 @@ checkPaths:
   - prettier.config.ts
   - tsconfig*.json
 lastReviewedAt: 2026-12-06
-lastReviewedCommit: 57025906becf068db70231fcc2b747d375e71c58
-lastReviewedNote: "Foundry #338: reviewed BAFU fusion quality analysis task (bafu-fusion-quality-20261204) and scoped 2026-12-04 human-authorized SQL-lane exception delegated to tiangong-lca-data-console in docs/bafu-fusion-runbook.md; public runtime, qualification, authorization and release boundaries remain unchanged."
+lastReviewedCommit: 39ca06bafb61c2fdbecd20d70b14e066facb23af
+lastReviewedNote: "Foundry #347: recorded non-precedential BAFU (#338/#343) and USLCI (#345) execution deviations and preserved frozen source of historical USLCI Wave 3/4 executor b5_edge_apply_processes.mjs in Markdown evidence; public runtime, qualification, authorization and release boundaries remain unchanged."
 ---
 
 # AGENTS.md - TianGong LCA Data Foundry

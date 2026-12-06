@@ -33,6 +33,7 @@ reports/**
 !reports/**/
 !reports/**/*.py
 !reports/**/README.md
+!reports/uslci-fusion/b5_edge_apply_processes.frozen-source.md
 tmp/
 inputs/*
 !/inputs/README.md
