@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { resolveFoundryRuntimePaths } from "./foundry-runtime-paths.ts";
 import { resolveFoundryStageSpawnCommand } from "./foundry-stage-invocation.ts";
+import { applyBoundResolutionSeedManifest } from "./identity-preflight-seed-proof.ts";
 import { sha256Json } from "./import-curation/internal/hash-utils.ts";
 
 type JsonRecord = Record<string, unknown>;
@@ -556,16 +557,23 @@ export function createPostAuthoringFinalizeUtils({
     };
   }
 
-  function preseedResolutionReuseDecisions({ index }: { index: string | null }): JsonRecord {
-    const mapFile = resolveRepoPath(executionEnvironment.IDENTITY_PREFLIGHT_REUSE_MAP);
-    if (!mapFile || !fileExists(mapFile) || !index || !fileExists(index)) {
-      return { enabled: false, seeded: 0 };
-    }
-    return {
-      enabled: false,
-      seeded: 0,
-      reason: "bound_library_resolution_seed_manifest_required",
-    };
+  function preseedResolutionReuseDecisions({
+    index,
+    options = {},
+  }: {
+    index: string | null;
+    options?: FinalizeOptions;
+  }): JsonRecord {
+    return applyBoundResolutionSeedManifest({
+      index,
+      options,
+      executionEnvironment,
+      asText,
+      fileExists,
+      readRowsFile,
+      resolveRepoPath,
+      resolveIndexArtifact,
+    });
   }
 
   function runFinalizeIdentityPreflightStage({
@@ -669,7 +677,7 @@ export function createPostAuthoringFinalizeUtils({
     // Unbound synthetic reports are intentionally disabled. A future optimization must bind the
     // request, library-resolution bytes, canonical target, and producer provenance in a dedicated
     // seed manifest before onlyPending may skip the live identity search.
-    const reuseSeed = preseedResolutionReuseDecisions({ index: indexPath });
+    const reuseSeed = preseedResolutionReuseDecisions({ index: indexPath, options });
     // Best-effort parallel pre-pass (opt-in): populate the REMAINING per-flow decisions concurrently
     // so the in-process run below skips them via onlyPending. No-op when IDENTITY_PREFLIGHT_CONCURRENCY
     // is unset/1, so BAFU and any non-opted run are byte-identical to before.

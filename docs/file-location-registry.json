@@ -597,6 +597,42 @@
       "notes": "Continuous-run goal entry document for the USLCI import: phases, invariants, parallel-work isolation rules, blocker triage, and the current-state snapshot agents must keep updated."
     },
     {
+      "id": "uslci-source-package-v1-2026-09-0",
+      "status": "active",
+      "classification": "source-package-manifest",
+      "current_path": "inputs/source-packages/uslci-database-public-v1.2026-09.0.md",
+      "previous_paths": [],
+      "owner": "tiangong-lca-data-foundry",
+      "referenced_by": ["docs/uslci-upgrade-runbook.md"],
+      "sensitivity": "non-sensitive checksums, counts, and public source URLs",
+      "tracked": true,
+      "notes": "Tracked provenance manifest for USLCI Database Public v1.2026-09.0 openLCA JSON-LD release."
+    },
+    {
+      "id": "us-electricity-baseline-v1-2026-06-1",
+      "status": "active",
+      "classification": "source-package-manifest",
+      "current_path": "inputs/source-packages/us-electricity-baseline-v1.2026-06.1.md",
+      "previous_paths": [],
+      "owner": "tiangong-lca-data-foundry",
+      "referenced_by": ["docs/uslci-upgrade-runbook.md"],
+      "sensitivity": "non-sensitive checksums, counts, and public source URLs",
+      "tracked": true,
+      "notes": "Tracked provenance manifest for U.S. Electricity Baseline v1.2026-06.1 openLCA JSON-LD release and 614-process bridge closure."
+    },
+    {
+      "id": "uslci-upgrade-runbook",
+      "status": "active",
+      "classification": "upgrade-and-fusion-runbook",
+      "current_path": "docs/uslci-upgrade-runbook.md",
+      "previous_paths": [],
+      "owner": "tiangong-lca-data-foundry",
+      "referenced_by": ["docs/import-profiles/uslci/profile.md", ".docpact/config.yaml"],
+      "sensitivity": "non-sensitive runbook; no credentials and no private payloads",
+      "tracked": true,
+      "notes": "Stage A/B/C runbook for USLCI v1.2026-09.0 + US Electricity Baseline incremental upgrade and D1-D9 fusion quality assessment (strictly CLI-only writes/deletes)."
+    },
+    {
       "id": "foundry-package-distribution-contract",
       "status": "active",
       "classification": "package-distribution-contract",

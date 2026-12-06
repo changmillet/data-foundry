@@ -32,8 +32,8 @@ checkPaths:
   - .oxlintrc.json
   - prettier.config.ts
   - tsconfig*.json
-lastReviewedAt: 2026-12-05
-lastReviewedCommit: bb376cc17abff9fc73b73057d037214ebcdb1f11
+lastReviewedAt: 2026-12-06
+lastReviewedCommit: 57025906becf068db70231fcc2b747d375e71c58
 lastReviewedNote: "Foundry #338: reviewed BAFU fusion quality analysis task (bafu-fusion-quality-20261204) and scoped 2026-12-04 human-authorized SQL-lane exception delegated to tiangong-lca-data-console in docs/bafu-fusion-runbook.md; public runtime, qualification, authorization and release boundaries remain unchanged."
 ---
 
