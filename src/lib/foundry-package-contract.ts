@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { inside } from "./foundry-runtime-cache.ts";
 import { sha256Json } from "./identity-preflight-proof.ts";
 import {
   captureImmutableComponentFile,
@@ -357,7 +356,9 @@ function readPackageFile(
   relative: string,
 ): Readonly<{ fact: Readonly<FoundryPackageFileFact>; content: Buffer }> {
   const target = path.resolve(root, relative);
-  if (!inside(root, target)) fail("package_file_invalid", "Package payload escapes its root.");
+  const within = path.relative(root, target);
+  if (path.isAbsolute(within) || within === ".." || within.startsWith(`..${path.sep}`))
+    fail("package_file_invalid", "Package payload escapes its root.");
   let fd: number;
   try {
     fd = fs.openSync(target, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
@@ -393,7 +394,9 @@ function readPackageFile(
 
 function captureFile(root: string, relative: string): Readonly<FoundryPackageFileFact> {
   const target = path.resolve(root, relative);
-  if (!inside(root, target)) fail("package_file_invalid", "Package payload escapes its root.");
+  const within = path.relative(root, target);
+  if (path.isAbsolute(within) || within === ".." || within.startsWith(`..${path.sep}`))
+    fail("package_file_invalid", "Package payload escapes its root.");
   const captured = captureImmutableComponentFile(target, {
     maxBytes: maxPayloadFileBytes,
     onInvalid: (reason) => {

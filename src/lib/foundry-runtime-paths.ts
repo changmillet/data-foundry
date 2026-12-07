@@ -3,7 +3,6 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { assertFoundryPackage, foundryPackageDescriptorPath } from "./foundry-package-contract.ts";
-import { inside } from "./foundry-runtime-cache.ts";
 import { captureImmutableComponentFile } from "./immutable-digest-cache.ts";
 
 const foundryPackageName = "@tiangong-lca/foundry";
@@ -48,6 +47,14 @@ function record(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
+}
+
+function isWithinRoot(root: string, target: string): boolean {
+  const relative = path.relative(root, target);
+  return (
+    relative === "" ||
+    (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`))
+  );
 }
 
 function layoutPath(value: unknown, directory = false): value is string {
@@ -191,17 +198,17 @@ export function describeFoundryRuntime(moduleUrl: string): FoundryRuntimeIdentit
     .map((declared) => ({ declared, target: path.resolve(runtimePackage.root, declared) }))
     .filter(({ target }) => fs.existsSync(target) && fs.lstatSync(target).isFile())
     .map(({ declared, target }) => ({ declared, entryPath: fs.realpathSync(target) }))
-    .find(({ entryPath: candidate }) => inside(path.dirname(candidate), modulePath));
+    .find(({ entryPath: candidate }) => isWithinRoot(path.dirname(candidate), modulePath));
   if (!selected) throw new Error(`Active Foundry entry is missing for ${modulePath}.`);
   const { declared: declaredEntry, entryPath } = selected;
   const assetRoot = fs.realpathSync(
     path.resolve(runtimePackage.root, runtimePackage.layout.asset_root),
   );
   if (
-    !inside(runtimePackage.root, entryPath) ||
-    !inside(runtimePackage.root, assetRoot) ||
+    !isWithinRoot(runtimePackage.root, entryPath) ||
+    !isWithinRoot(runtimePackage.root, assetRoot) ||
     !fs.statSync(assetRoot).isDirectory() ||
-    !inside(path.dirname(entryPath), modulePath)
+    !isWithinRoot(path.dirname(entryPath), modulePath)
   ) {
     throw new Error("Foundry runtime module or assets escape the declared package layout.");
   }
