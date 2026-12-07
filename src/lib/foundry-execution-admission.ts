@@ -9,6 +9,7 @@ export {
 } from "./foundry-execution-context-format.ts";
 import fs from "node:fs";
 import path from "node:path";
+import { inside } from "./foundry-runtime-cache.ts";
 import { readNativeDraftHandoff } from "./finalize-owners/native-draft-handoff.ts";
 import { readHandoffReferenceEvidence } from "./finalize-owners/handoff-reference-intent.ts";
 import {
@@ -486,8 +487,7 @@ export async function rehydrateFoundryExecutionAdmission(
     fail("execution_capsule_invalid", "Execution capsule must be a current regular file.");
   }
   const executionRoot = path.join(root, "evidence", "executions");
-  const relative = path.relative(executionRoot, file);
-  if (path.isAbsolute(relative) || relative === ".." || relative.startsWith(`..${path.sep}`))
+  if (!inside(executionRoot, file))
     fail(
       "execution_capsule_outside_task",
       "Execution capsule must remain in its task execution-evidence root.",

@@ -29,13 +29,13 @@ checkPaths:
   - test/unit/task-authorization.test.mts
   - test/unit/task-profile-authority.test.mts
   - test/scenarios/foundry-execution-admission.test.mts
-lastReviewedAt: 2026-12-06
-lastReviewedCommit: 106be3bff7cdbd6cd2046803dd09b2956e82ad94
+lastReviewedAt: 2026-12-07
+lastReviewedCommit: 221c53d1c63d4e18b6f78eb66f47f7f422828f9a
 related:
   - docs/architecture.md
   - docs/safety-policy.md
   - docs/foundry-task-contracts.md
-lastReviewedNote: "Reviewed current-main integration of explicit preparation review, payload-bound context and diagnostic-only failures, plus native candidate generation and independently reviewed managed adoption; original Task eligibility and data acceptance remain separate."
+lastReviewedNote: "Foundry #361: reviewed replacing inline path containment in foundry-execution-admission.ts with shared inside(); task authorization bindings, execution admission, and no-replay boundaries remain unchanged."
 ---
 
 # Task authorization

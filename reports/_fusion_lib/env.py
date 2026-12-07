@@ -20,6 +20,78 @@ _SECRET_KEY_RE = re.compile(
     r"(?:PASSWORD|SECRET|TOKEN|API_KEY|APIKEY|JWT|DB_URL|DATABASE_URL|READONLY_URL)$",
     re.IGNORECASE,
 )
+_LLM_LOCALE_KEY_RE = re.compile(r"^LC_[A-Z0-9_]+$")
+
+LLM_SUBPROCESS_BASE_ALLOWLIST: frozenset[str] = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "TERM",
+        "NO_COLOR",
+        "TMPDIR",
+        "TMP",
+        "TEMP",
+        "LANG",
+        "TZ",
+        "XDG_CONFIG_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_STATE_HOME",
+        "XDG_DATA_HOME",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "REQUESTS_CA_BUNDLE",
+        "NODE_EXTRA_CA_CERTS",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "no_proxy",
+        "all_proxy",
+        "SYSTEMROOT",
+        "SystemRoot",
+        "WINDIR",
+        "PATHEXT",
+        "COMSPEC",
+        "ComSpec",
+        "USERPROFILE",
+        "LOCALAPPDATA",
+        "APPDATA",
+    }
+)
+
+LLM_PROVIDER_ENV_ALLOWLIST: Mapping[str, frozenset[str]] = {
+    "codex": frozenset(
+        {
+            "OPENAI_API_KEY",
+            "OPENAI_BASE_URL",
+            "OPENAI_API_BASE",
+            "OPENAI_ORG_ID",
+            "OPENAI_ORGANIZATION",
+            "OPENAI_PROJECT",
+            "CODEX_API_KEY",
+            "CODEX_HOME",
+        }
+    ),
+    "claude": frozenset(
+        {
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_AUTH_TOKEN",
+            "ANTHROPIC_BASE_URL",
+            "ANTHROPIC_MODEL",
+            "CLAUDE_CONFIG_DIR",
+        }
+    ),
+    "deepseek": frozenset(
+        {
+            "DEEPSEEK_API_KEY",
+            "DEEPSEEK_BASE_URL",
+        }
+    ),
+}
 
 
 def resolve_foundry_root(start: Path | None = None) -> Path:
@@ -272,3 +344,33 @@ def resolve_task_workspace_dir(
     if create:
         target.mkdir(parents=True, exist_ok=True)
     return target
+
+
+def build_llm_subprocess_env(
+    source_env: Mapping[str, str] | None = None,
+    *,
+    provider: str | tuple[str, ...] | None = None,
+) -> dict[str, str]:
+    """Build a strict minimal allowlist environment for external LLM CLI subprocesses.
+
+    Forwards only base OS/locale/proxy variables and explicit credentials for the
+    requested model provider(s). All database URLs, Supabase/TianGong/GitHub/AWS tokens,
+    and arbitrary caller secrets are excluded by default.
+    """
+    active_env = os.environ if source_env is None else source_env
+    allowed: set[str] = set(LLM_SUBPROCESS_BASE_ALLOWLIST)
+    if provider is not None:
+        providers = (provider,) if isinstance(provider, str) else tuple(provider)
+        for name in providers:
+            key = name.strip().lower()
+            provider_keys = LLM_PROVIDER_ENV_ALLOWLIST.get(key)
+            if provider_keys is None:
+                raise ValueError(f"Unsupported LLM provider allowlist: {name!r}")
+            allowed.update(provider_keys)
+    return {
+        k: v
+        for k, v in active_env.items()
+        if isinstance(k, str)
+        and isinstance(v, str)
+        and (k in allowed or bool(_LLM_LOCALE_KEY_RE.match(k)))
+    }

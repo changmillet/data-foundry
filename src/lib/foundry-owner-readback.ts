@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { parseFoundryCommandSpec, commandSpecOptionValue } from "@tiangong-lca/cli/command-spec";
 import { createFoundryCommandSpec } from "./foundry-command-spec.ts";
+import { inside } from "./foundry-runtime-cache.ts";
 import {
   FoundryContextError,
   resolveFoundryOutput,
@@ -198,7 +199,7 @@ export async function readbackFoundryOwner(
           commitReport ?? path.join(commitOutput, "outputs", "dataset-save-draft", "summary.json"),
         );
         if (
-          path.relative(commitOutput, candidate).startsWith("..") ||
+          !inside(commitOutput, candidate) ||
           !fs.lstatSync(candidate).isFile() ||
           fs.lstatSync(candidate).isSymbolicLink()
         )
@@ -230,7 +231,7 @@ export async function readbackFoundryOwner(
           typeof files[name] === "string" ? resolveFoundryOutput(context, files[name]) : null;
         if (
           !file ||
-          path.relative(output, file).startsWith("..") ||
+          !inside(output, file) ||
           !fs.lstatSync(file).isFile() ||
           fs.lstatSync(file).isSymbolicLink()
         )

@@ -22,9 +22,9 @@ checkPaths:
   - test/commands/incremental-change-set.test.mts
   - test/scenarios/incremental-change-set-handoff.test.mts
   - docs/execution-capsule-contract.md
-lastReviewedAt: 2026-11-26
-lastReviewedCommit: 20f4fcbd5aa1d51d1ac55f2195e2d7f0a404b090
-lastReviewedNote: "Reviewed for Issue #67 final cutover: native TS7 command, fixture, unit and handoff suites preserve canonical hashes, merge/noise/array rules, dependency activation, artifacts, native errors and zero dispatch."
+lastReviewedAt: 2026-12-07
+lastReviewedCommit: 221c53d1c63d4e18b6f78eb66f47f7f422828f9a
+lastReviewedNote: "Foundry #361: reviewed deduplicating pathInside onto shared inside() in artifacts-and-schemas.ts and reusing exported canonicalDecimal from types-and-primitives.ts in topology-convergence; three-way merge, noise/array rules, and zero-dispatch boundaries remain unchanged."
 ---
 
 # Incremental Change-Set Contract

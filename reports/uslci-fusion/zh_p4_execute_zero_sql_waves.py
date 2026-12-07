@@ -262,13 +262,20 @@ async function fetchLiveBefore(transport, tbl, id, version) {
 
 verifyIdentity();
 const liveFlowGetCache = new Map();
+function withFetchTimeout(input, init, timeoutMs = 60_000) {
+  const existingSignal =
+    init?.signal ?? (typeof input === "object" && input && "signal" in input ? input.signal : undefined);
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const signal = existingSignal ? AbortSignal.any([existingSignal, timeoutSignal]) : timeoutSignal;
+  return { ...(init ?? {}), signal };
+}
 async function cachedReadFetch(input, init) {
   const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
   const method = (init?.method || (typeof input === "object" && input && "method" in input ? input.method : "GET") || "GET").toUpperCase();
   if (method === "GET" && urlStr.includes("/rest/v1/flows?")) {
     if (!liveFlowGetCache.has(urlStr)) {
       const p = (async () => {
-        const resp = await globalThis.fetch(input, init);
+        const resp = await globalThis.fetch(input, withFetchTimeout(input, init, 30_000));
         const body = await resp.text();
         if (!resp.ok) liveFlowGetCache.delete(urlStr);
         return { status: resp.status, statusText: resp.statusText, headers: [...resp.headers.entries()], body };
@@ -281,7 +288,7 @@ async function cachedReadFetch(input, init) {
     const cached = await liveFlowGetCache.get(urlStr);
     return new Response(cached.body, { status: cached.status, statusText: cached.statusText, headers: cached.headers });
   }
-  return globalThis.fetch(input, init);
+  return globalThis.fetch(input, withFetchTimeout(input, init, 60_000));
 }
 
 const env = { ...process.env, TIANGONG_LCA_SESSION_FILE: SESSION_FILE };

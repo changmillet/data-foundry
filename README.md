@@ -29,8 +29,8 @@ checkPaths:
   - specs/import-profiles.json
   - test/unit/zero-javascript-ratchet.test.mts
 lastReviewedAt: 2026-12-07
-lastReviewedCommit: 3643d8b8455569bfe34b3e5b27c039f20af2eba3
-lastReviewedNote: "Foundry #359: hardened path boundary checks and fail-closed unsafe retention/cache pruning, honored dry-run and deduplicated same-run sharded identity-preflight lookups, aligned headless access-token auth mode with receipt proof, deferred shared-context cache pruning to post-batch with atomic bundle writes, isolated per-run batch strategy state and rerun commands, replaced read-only SQL regexes in reports/_fusion_lib/db.py with a lexical scanner, and fixed runStage UTF-8 decoding and spawn-error settlement; public commands, lanes, runtime skills, and repository layout remain unchanged."
+lastReviewedCommit: 221c53d1c63d4e18b6f78eb66f47f7f422828f9a
+lastReviewedNote: "Foundry #361: hardened reports/ external LLM CLI subprocess env allowlists and fetch timeouts, consolidated core src/ path-containment checks onto shared inside(), merged duplicated canonicalDecimal, and replaced hand-rolled CRC32 with Node 24 native zlib.crc32; public commands, lanes, runtime skills, and repository layout remain unchanged."
 ---
 
 # TianGong LCA Data Foundry

@@ -5,6 +5,7 @@ import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { runBoundedBatch, withBatchRunLock, type BatchJsonValue } from "@tiangong-lca/cli/batch";
 import { commandSpecOptionValue } from "@tiangong-lca/cli/command-spec";
+import { inside } from "./foundry-runtime-cache.ts";
 import {
   captureFoundryInput,
   FoundryContextError,
@@ -309,7 +310,7 @@ export async function executeFoundryOwnerScope(
             const candidate = files.report ?? files.summary_json;
             if (typeof candidate === "string") {
               const file = resolveFoundryOutput(context, candidate);
-              if (path.relative(commitOutput, file).startsWith(".."))
+              if (!inside(commitOutput, file))
                 throw new Error("Commit report is outside its output root.");
               if (
                 canonicalPayloadSha256(JSON.parse(fs.readFileSync(file, "utf8"))) !==

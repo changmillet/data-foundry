@@ -20,9 +20,9 @@ checkPaths:
   - test/unit/execution-capsule-command-factory.test.mts
   - specs/schemas/execution-context.schema.json
   - src/lib/foundry-execution-admission.ts
-lastReviewedAt: 2026-11-27
-lastReviewedCommit: 029c33c276ed633a36163813df5e53ff5782f779
-lastReviewedNote: "Reviewed for Foundry #30 / PR #41 at 1a6a3ea: the final-delivery workbook reader now resolves OPC relationship targets from the package root for absolute targets, retains legal docProps parts and still scans them, and keeps traversal, external, encrypted, compression, CRC, UTF-8, namespace and relationship-type boundaries unchanged. That is local offline parsing of a declared delivery artifact; it still grants no execution-capsule or public-runtime authority, and the capsule and delivery seal remain deliberately un-unified."
+lastReviewedAt: 2026-12-07
+lastReviewedCommit: 221c53d1c63d4e18b6f78eb66f47f7f422828f9a
+lastReviewedNote: "Foundry #361: reviewed delegation of pathIsInside to the shared inside() containment helper in execution-capsule-checks and final-delivery-manifest plus native Node 24 zlib.crc32 adoption in final-delivery-workbook; capsule lineage, admission, and offline-seal separation remain unchanged."
 ---
 
 # Execution Capsule Admission Contract

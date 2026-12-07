@@ -12,6 +12,10 @@ import {
   resolveFoundryAsset,
   writeFoundryArtifact,
 } from "../../src/lib/foundry-runtime-context.ts";
+import { pathIsInside as capsulePathIsInside } from "../../src/lib/execution-capsule-checks.ts";
+import { pathIsInside as deliveryPathIsInside } from "../../src/lib/final-delivery-manifest.ts";
+import { foundryPathContains, inside } from "../../src/lib/foundry-runtime-cache.ts";
+import { inside as contextFsInside } from "../../src/lib/foundry-runtime-context-fs.ts";
 
 const moduleUrl = new URL("../../src/dev-cli.ts", import.meta.url).href;
 const code = (expected: string) => (error: unknown) =>
@@ -155,4 +159,24 @@ test("legacy state, unsupported platforms and symlink escapes cannot initialize 
     code("symlink_not_allowed"),
   );
   assert.deepEqual(fs.readdirSync(outside), []);
+});
+
+test("shared inside() path containment handles self, nested, double-dot filenames, and escapes consistently", () => {
+  const root = path.resolve(os.tmpdir(), "foundry-inside-root");
+  const sibling = path.resolve(os.tmpdir(), "foundry-inside-root-sibling");
+  const parent = path.dirname(root);
+  for (const check of [
+    inside,
+    contextFsInside,
+    foundryPathContains,
+    capsulePathIsInside,
+    deliveryPathIsInside,
+  ]) {
+    assert.equal(check(root, root), true);
+    assert.equal(check(root, path.join(root, "nested", "file.json")), true);
+    assert.equal(check(root, path.join(root, "..leading-dots.json")), true);
+    assert.equal(check(root, parent), false);
+    assert.equal(check(root, sibling), false);
+    assert.equal(check(root, path.join(sibling, "file.json")), false);
+  }
 });

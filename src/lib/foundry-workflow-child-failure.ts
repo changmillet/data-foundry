@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { SpawnSyncReturns } from "node:child_process";
+import { inside } from "./foundry-runtime-cache.ts";
 import {
   FoundryContextError,
   resolveFoundryOutput,
@@ -457,14 +458,8 @@ export function readWorkflowChildFailure(
     )
       invalid();
     if (cwd !== context.workspaceRoot) {
-      const relative = path.relative(context.tempRoot, resolveFoundryOutput(context, cwd));
-      if (
-        !relative ||
-        relative === ".." ||
-        relative.startsWith(`..${path.sep}`) ||
-        path.isAbsolute(relative)
-      )
-        invalid();
+      const resolvedCwd = resolveFoundryOutput(context, cwd);
+      if (resolvedCwd === context.tempRoot || !inside(context.tempRoot, resolvedCwd)) invalid();
     }
     if (
       failure.schema !== "tiangong-foundry.workflow-child-failure.v1" ||

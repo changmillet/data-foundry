@@ -18,6 +18,9 @@ from .db import (
     verify_zero_owner_mutations,
 )
 from .env import (
+    LLM_PROVIDER_ENV_ALLOWLIST,
+    LLM_SUBPROCESS_BASE_ALLOWLIST,
+    build_llm_subprocess_env,
     load_console_env,
     parse_dotenv_file,
     redact_env_summary,
@@ -67,6 +70,8 @@ __all__ = [
     "DATASET_TABLES",
     "DEFAULT_ALLOCATION_METHOD",
     "DEFAULT_READBACK_QUOTAS",
+    "LLM_PROVIDER_ENV_ALLOWLIST",
+    "LLM_SUBPROCESS_BASE_ALLOWLIST",
     "READ_ONLY",
     "READ_ONLY_AUDIT",
     "REF_TYPE_TO_TABLE",
@@ -75,6 +80,7 @@ __all__ = [
     "ReadOnlyPool",
     "ReadOnlyViolationError",
     "assert_readonly_sql",
+    "build_llm_subprocess_env",
     "build_stratified_sample_plan",
     "canon_sha",
     "collect_readonly_proof",

@@ -47,8 +47,8 @@ policy:
   required_multilang_english_before_write: true
   preserve_source_language_variants: true
 lastReviewedAt: 2026-12-07
-lastReviewedCommit: 3643d8b8455569bfe34b3e5b27c039f20af2eba3
-lastReviewedNote: "Foundry #359: reviewed Tier-2 hardening across path boundary/retention guards, dry-run and same-run sharded identity preflight, headless access-token receipt alignment, post-batch shared-context cache pruning with atomic bundle writes, per-run batch strategy isolation, read-only SQL lexical scanning in reports/_fusion_lib/db.py, and runStage UTF-8/spawn-error handling; task order, gate sequence, and runtime skill policy remain unchanged."
+lastReviewedCommit: 221c53d1c63d4e18b6f78eb66f47f7f422828f9a
+lastReviewedNote: "Foundry #361: reviewed Phase-2 reports LLM subprocess env allowlist/timeout hardening and core src/ deduplication onto shared inside(), canonicalDecimal, and native Node 24 zlib.crc32; task order, gate sequence, and runtime skill policy remain unchanged."
 ---
 
 You are working on a TianGong LCA data import task.

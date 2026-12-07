@@ -33,8 +33,8 @@ checkPaths:
   - prettier.config.ts
   - tsconfig*.json
 lastReviewedAt: 2026-12-07
-lastReviewedCommit: 3643d8b8455569bfe34b3e5b27c039f20af2eba3
-lastReviewedNote: "Foundry #359: hardened path boundary checks and fail-closed unsafe retention/cache pruning, honored dry-run and deduplicated same-run sharded identity-preflight lookups, aligned headless access-token auth mode with receipt proof, deferred shared-context cache pruning to post-batch with atomic bundle writes, isolated per-run batch strategy state and rerun commands, replaced read-only SQL regexes in reports/_fusion_lib/db.py with a lexical scanner, and fixed runStage UTF-8 decoding and spawn-error settlement; ownership, public runtime, qualification, authorization, and release boundaries remain unchanged."
+lastReviewedCommit: 221c53d1c63d4e18b6f78eb66f47f7f422828f9a
+lastReviewedNote: "Foundry #361: hardened reports/ external LLM CLI subprocesses with a strict provider-scoped minimal env allowlist (plus codex -s read-only and bounded retries in b4_ai_ef_matcher.py) and explicit AbortSignal.timeout(...) on zh_p4_execute_zero_sql_waves.py fetch calls, consolidated remaining src/ path-containment checks onto shared inside(), merged duplicated canonicalDecimal, replaced hand-rolled CRC32 with Node 24 native zlib.crc32, and verified identityPatchStage was already deduplicated in #360; ownership, public runtime, qualification, authorization, and release boundaries remain unchanged."
 ---
 
 # AGENTS.md - TianGong LCA Data Foundry

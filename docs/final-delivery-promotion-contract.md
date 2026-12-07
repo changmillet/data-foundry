@@ -28,9 +28,9 @@ checkPaths:
   - test/unit/final-delivery-algebra.test.mts
   - test/unit/final-delivery-redaction.test.mts
   - test/fixtures/final-delivery-fixtures.ts
-lastReviewedAt: 2026-11-27
-lastReviewedCommit: 029c33c276ed633a36163813df5e53ff5782f779
-lastReviewedNote: "Reviewed for Foundry #30 / PR #41 at 57abdbc: the offline final-delivery validator binds exact artifact content, strict text/XML parsing, redaction and independent review; it grants no execution-capsule or public-runtime authority. Current module, environment and test boundaries remain valid."
+lastReviewedAt: 2026-12-07
+lastReviewedCommit: 221c53d1c63d4e18b6f78eb66f47f7f422828f9a
+lastReviewedNote: "Foundry #361: reviewed replacing the hand-rolled CRC32 table in final-delivery-workbook.ts (and final-delivery-fixtures.ts) with Node 24 native zlib.crc32 and delegating final-delivery-manifest.ts pathIsInside to shared inside(); offline promotion checks and seal separation remain unchanged."
 ---
 
 # Final Delivery Promotion Contract

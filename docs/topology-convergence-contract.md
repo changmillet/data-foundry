@@ -23,8 +23,8 @@ checkPaths:
   - test/scenarios/topology-convergence-handoff.test.mts
   - docs/execution-capsule-contract.md
 lastReviewedAt: 2026-12-07
-lastReviewedCommit: 862ae3b77ab0e6781626d8dbb68dbb601f4a3bb4
-lastReviewedNote: "Reviewed for Issue #67 final cutover: native TS7 command, fixture, unit and handoff suites preserve occurrence identity, graph/F-P-D order, admission/activation, artifacts, native errors and zero dispatch."
+lastReviewedCommit: 221c53d1c63d4e18b6f78eb66f47f7f422828f9a
+lastReviewedNote: "Foundry #361: reviewed deduplicating pathInside onto shared inside() in types-and-io.ts and canonicalDecimal onto incremental-change-set/types-and-primitives.ts in exchange-and-overlay.ts; occurrence identity, F/P/D artifacts, admission, and zero-dispatch boundaries remain unchanged."
 ---
 
 # Topology Convergence Contract

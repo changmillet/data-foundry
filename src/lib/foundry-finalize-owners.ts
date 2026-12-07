@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { inside } from "./foundry-runtime-cache.ts";
 import { runFoundryTypedDatasetQa } from "./foundry-typed-flow-qa.ts";
 import { isFoundryEdgeDraftType } from "./foundry-edge-support-plan.ts";
 import { planFoundryEdgeSupportStage } from "./foundry-edge-support-planning.ts";
@@ -83,18 +84,12 @@ export function createFoundryFinalizeOwners(
   const localEnvironment = createFoundryIsolatedChildEnvironment({ tempRoot: temporary });
   const readStageRows = (file: string) => {
     const selected = runtime.resolveRepoPath(file)!;
-    if (execution.outputRoot) {
-      const relative = path.relative(execution.outputRoot, selected);
-      if (
-        relative &&
-        relative !== ".." &&
-        !relative.startsWith(`..${path.sep}`) &&
-        !path.isAbsolute(relative)
-      )
-        return fs.readFileSync(
-          assertWorkflowReportArtifact(context, selected, execution.outputRoot),
-        );
-    }
+    if (
+      execution.outputRoot &&
+      inside(execution.outputRoot, selected) &&
+      path.resolve(selected) !== path.resolve(execution.outputRoot)
+    )
+      return fs.readFileSync(assertWorkflowReportArtifact(context, selected, execution.outputRoot));
     return readFoundryInput(context, selected);
   };
 

@@ -2,9 +2,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { FoundryContextError } from "./foundry-runtime-error.ts";
 
-export function foundryPathContains(root: string, target: string): boolean {
+export function inside(root: string, target: string): boolean {
   const relative = path.relative(root, target);
-  return !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`);
+  return (
+    relative === "" ||
+    (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`))
+  );
+}
+
+export function foundryPathContains(root: string, target: string): boolean {
+  return inside(root, target);
 }
 
 export function canonicalFoundryCachePath(selected: string): string {

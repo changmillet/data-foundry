@@ -4,14 +4,17 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import gzip
+import importlib.util
 import io
 import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 _REPORTS_DIR = str(Path(__file__).resolve().parents[2])
 if _REPORTS_DIR not in sys.path:
@@ -157,6 +160,218 @@ class EnvModuleTests(unittest.TestCase):
             )
             with self.assertRaises(ValueError):
                 env.resolve_task_workspace_dir("task-1", subdir="../escape", foundry_root=foundry_dir)
+
+    def test_build_llm_subprocess_env_strict_allowlist_and_provider_scoping(self) -> None:
+        source_env = {
+            "PATH": "/usr/local/bin:/usr/bin",
+            "HOME": "/Users/tester",
+            "TMPDIR": "/tmp/foundry-test",
+            "LANG": "en_US.UTF-8",
+            "LC_ALL": "en_US.UTF-8",
+            "LC_CTYPE": "UTF-8",
+            "HTTPS_PROXY": "http://proxy.internal:8080",
+            "NO_PROXY": "localhost,127.0.0.1",
+            "OPENAI_API_KEY": "sk-test-openai",
+            "CODEX_API_KEY": "codex-test-key",
+            "ANTHROPIC_API_KEY": "sk-ant-test",
+            "DEEPSEEK_API_KEY": "sk-ds-test",
+            # Sensitive secrets that must NEVER be forwarded:
+            "DATABASE_URL": "postgresql://admin:secret@db.internal:5432/postgres",
+            "SUPABASE_DB_URL": "postgresql://admin:secret@db.internal:5432/postgres",
+            "SUPABASE_DB_READONLY_URL": "postgresql://ro:secret@db.internal:5432/postgres",
+            "SUPABASE_SERVICE_ROLE_KEY": "eyJhbGciOi-service-role",
+            "SUPABASE_AUTH_ADMIN_TOKEN": "admin-token",
+            "TIANGONG_LCA_ACCESS_TOKEN": "tg-access-token",
+            "TIANGONG_LCA_SESSION_FILE": "/tmp/session.json",
+            "GITHUB_TOKEN": "ghp_secret_token",
+            "GH_TOKEN": "gho_secret_token",
+            "AWS_ACCESS_KEY_ID": "AKIAIOSFODNN7EXAMPLE",
+            "AWS_SECRET_ACCESS_KEY": "aws-secret",
+            "AWS_SESSION_TOKEN": "aws-session",
+            "PGPASSWORD": "pg-secret-password",
+            "EDGEONE_SECRET_KEY": "eo-secret",
+            "CUSTOM_UNLISTED_SECRET": "must-not-leak",
+        }
+        forbidden_keys = (
+            "DATABASE_URL",
+            "SUPABASE_DB_URL",
+            "SUPABASE_DB_READONLY_URL",
+            "SUPABASE_SERVICE_ROLE_KEY",
+            "SUPABASE_AUTH_ADMIN_TOKEN",
+            "TIANGONG_LCA_ACCESS_TOKEN",
+            "TIANGONG_LCA_SESSION_FILE",
+            "GITHUB_TOKEN",
+            "GH_TOKEN",
+            "AWS_ACCESS_KEY_ID",
+            "AWS_SECRET_ACCESS_KEY",
+            "AWS_SESSION_TOKEN",
+            "PGPASSWORD",
+            "EDGEONE_SECRET_KEY",
+            "CUSTOM_UNLISTED_SECRET",
+        )
+
+        base_only = env.build_llm_subprocess_env(source_env)
+        for kept in ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "HTTPS_PROXY", "NO_PROXY"):
+            self.assertEqual(base_only[kept], source_env[kept])
+        for secret_key in (*forbidden_keys, "OPENAI_API_KEY", "CODEX_API_KEY", "ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY"):
+            self.assertNotIn(secret_key, base_only)
+
+        codex_env = env.build_llm_subprocess_env(source_env, provider="codex")
+        self.assertEqual(codex_env["OPENAI_API_KEY"], "sk-test-openai")
+        self.assertEqual(codex_env["CODEX_API_KEY"], "codex-test-key")
+        self.assertNotIn("ANTHROPIC_API_KEY", codex_env)
+        self.assertNotIn("DEEPSEEK_API_KEY", codex_env)
+        for secret_key in forbidden_keys:
+            self.assertNotIn(secret_key, codex_env)
+
+        claude_env = env.build_llm_subprocess_env(source_env, provider="claude")
+        self.assertEqual(claude_env["ANTHROPIC_API_KEY"], "sk-ant-test")
+        self.assertNotIn("OPENAI_API_KEY", claude_env)
+        self.assertNotIn("DEEPSEEK_API_KEY", claude_env)
+        for secret_key in forbidden_keys:
+            self.assertNotIn(secret_key, claude_env)
+
+        deepseek_env = env.build_llm_subprocess_env(source_env, provider="deepseek")
+        self.assertEqual(deepseek_env["DEEPSEEK_API_KEY"], "sk-ds-test")
+        self.assertNotIn("OPENAI_API_KEY", deepseek_env)
+        self.assertNotIn("ANTHROPIC_API_KEY", deepseek_env)
+        for secret_key in forbidden_keys:
+            self.assertNotIn(secret_key, deepseek_env)
+
+        with self.assertRaises(ValueError):
+            env.build_llm_subprocess_env(source_env, provider="unknown-provider")
+
+    def test_report_scripts_enforce_minimal_llm_env_codex_readonly_and_fetch_timeouts(self) -> None:
+        reports_root = Path(__file__).resolve().parents[2]
+
+        def load_script(module_name: str, rel_path: str) -> object:
+            script_path = reports_root / rel_path
+            script_dir = str(script_path.parent)
+            spec = importlib.util.spec_from_file_location(module_name, script_path)
+            self.assertIsNotNone(spec)
+            assert spec is not None and spec.loader is not None
+            saved_path = list(sys.path)
+            saved_mods = dict(sys.modules)
+            try:
+                sys.path = [script_dir, str(reports_root), *saved_path]
+                for sibling_mod in (
+                    "_common",
+                    "_db",
+                    "zh_p1_snapshot_and_profile",
+                    "zh_p2_glossary_and_rules",
+                ):
+                    sys.modules.pop(sibling_mod, None)
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                return mod
+            finally:
+                sys.path[:] = saved_path
+                for name in list(sys.modules):
+                    if name not in saved_mods:
+                        sys.modules.pop(name, None)
+                sys.modules.update(saved_mods)
+
+        poisoned_env = {
+            "PATH": "/usr/bin:/bin",
+            "HOME": "/tmp/home",
+            "TMPDIR": "/tmp",
+            "LANG": "en_US.UTF-8",
+            "LC_ALL": "C.UTF-8",
+            "OPENAI_API_KEY": "sk-openai-ok",
+            "ANTHROPIC_API_KEY": "sk-anthropic-ok",
+            "DATABASE_URL": "postgresql://secret",
+            "TIANGONG_LCA_ACCESS_TOKEN": "tg-token-secret",
+            "GITHUB_TOKEN": "ghp-secret",
+            "SUPABASE_SERVICE_ROLE_KEY": "sb-service-role-secret",
+            "AWS_SECRET_ACCESS_KEY": "aws-secret",
+        }
+        sensitive_keys = (
+            "DATABASE_URL",
+            "TIANGONG_LCA_ACCESS_TOKEN",
+            "GITHUB_TOKEN",
+            "SUPABASE_SERVICE_ROLE_KEY",
+            "AWS_SECRET_ACCESS_KEY",
+        )
+
+        # 1. Both zh_p2_translate_full_context scripts strip sensitive tokens via strict allowlist.
+        for mod_name, rel in (
+            ("_test_uslci_zh_p2", "uslci-fusion/zh_p2_translate_full_context.py"),
+            ("_test_bafu_zh_p2", "bafu-fusion/zh_p2_translate_full_context.py"),
+        ):
+            mod = load_script(mod_name, rel)
+            with mock.patch.dict(os.environ, poisoned_env, clear=True):
+                cleaned = mod.sanitized_env()  # type: ignore[attr-defined]
+            self.assertEqual(cleaned["PATH"], "/usr/bin:/bin")
+            self.assertEqual(cleaned["LC_ALL"], "C.UTF-8")
+            for k in sensitive_keys:
+                self.assertNotIn(k, cleaned, f"{rel} leaked {k}")
+
+        # 2. b4_ai_ef_matcher enforces minimal env allowlist, `codex -s read-only`, and bounded retry.
+        matcher = load_script("_test_b4_ai_ef_matcher", "uslci-fusion/b4_ai_ef_matcher.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            out_file = Path(tmp) / "codex_out.txt"
+            captured_calls: list[tuple[list[str], dict[str, str]]] = []
+
+            def fake_codex_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+                captured_calls.append((list(cmd), dict(kwargs["env"])))  # type: ignore[arg-type]
+                if len(captured_calls) == 1:
+                    return subprocess.CompletedProcess(cmd, 1, "", "transient rate limit")
+                out_file.write_text('[{"source_flow_id":"f1","canonical_id":null}]', encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            with (
+                mock.patch.dict(os.environ, poisoned_env, clear=True),
+                mock.patch.object(matcher.subprocess, "run", side_effect=fake_codex_run),  # type: ignore[attr-defined]
+                mock.patch.object(matcher.time, "sleep"),  # type: ignore[attr-defined]
+            ):
+                result = matcher.call_codex("test prompt", out_file, max_attempts=2, retry_delay_s=0.0)  # type: ignore[attr-defined]
+            self.assertIn("f1", result)
+            self.assertEqual(len(captured_calls), 2)
+            codex_cmd, codex_env = captured_calls[0]
+            self.assertIn("-s", codex_cmd)
+            self.assertEqual(codex_cmd[codex_cmd.index("-s") + 1], "read-only")
+            self.assertEqual(codex_env.get("OPENAI_API_KEY"), "sk-openai-ok")
+            self.assertNotIn("ANTHROPIC_API_KEY", codex_env)
+            for k in sensitive_keys:
+                self.assertNotIn(k, codex_env)
+
+            claude_calls: list[dict[str, str]] = []
+
+            def fake_claude_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+                claude_calls.append(dict(kwargs["env"]))  # type: ignore[arg-type]
+                if len(claude_calls) == 1:
+                    return subprocess.CompletedProcess(cmd, 1, "", "transient 529")
+                return subprocess.CompletedProcess(cmd, 0, '[{"source_flow_id":"f1","approve":false}]', "")
+
+            with (
+                mock.patch.dict(os.environ, poisoned_env, clear=True),
+                mock.patch.object(matcher.subprocess, "run", side_effect=fake_claude_run),  # type: ignore[attr-defined]
+                mock.patch.object(matcher.time, "sleep"),  # type: ignore[attr-defined]
+            ):
+                claude_out = matcher.call_claude("audit prompt", max_attempts=2, retry_delay_s=0.0)  # type: ignore[attr-defined]
+            self.assertIn("approve", claude_out)
+            self.assertEqual(len(claude_calls), 2)
+            self.assertEqual(claude_calls[0].get("ANTHROPIC_API_KEY"), "sk-anthropic-ok")
+            self.assertNotIn("OPENAI_API_KEY", claude_calls[0])
+            for k in sensitive_keys:
+                self.assertNotIn(k, claude_calls[0])
+
+        # 3. zh_p4_execute_zero_sql_waves emits AbortSignal.timeout(...) on every fetch path.
+        zh_p4 = load_script("_test_zh_p4", "uslci-fusion/zh_p4_execute_zero_sql_waves.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            js_path = zh_p4.write_edge_runner_js(Path(tmp))  # type: ignore[attr-defined]
+            js_text = js_path.read_text(encoding="utf-8")
+            self.assertIn("AbortSignal.timeout(30_000)", js_text)
+            self.assertIn("withFetchTimeout(input, init, 30_000)", js_text)
+            self.assertIn("withFetchTimeout(input, init, 60_000)", js_text)
+            self.assertNotIn("globalThis.fetch(input, init)", js_text)
+            syntax_check = subprocess.run(
+                ["node", "--check", str(js_path)],
+                text=True,
+                capture_output=True,
+                timeout=30,
+            )
+            self.assertEqual(syntax_check.returncode, 0, syntax_check.stderr)
 
 
 class DbModuleTests(unittest.TestCase):

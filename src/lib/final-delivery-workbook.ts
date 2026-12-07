@@ -23,12 +23,6 @@ import {
   textValue,
 } from "./final-delivery-xml.ts";
 
-const CRC32_TABLE = Uint32Array.from({ length: 256 }, (_, index) => {
-  let value = index;
-  for (let bit = 0; bit < 8; bit += 1) value = (value >>> 1) ^ (value & 1 ? 0xedb88320 : 0);
-  return value >>> 0;
-});
-
 const OFFICE_DOCUMENT_REL_TYPE = `${OFFICE_DOCUMENT_REL_NS}/officeDocument`;
 const WORKSHEET_REL_TYPE = `${OFFICE_DOCUMENT_REL_NS}/worksheet`;
 const WORKSHEET_CONTENT_TYPE =
@@ -51,9 +45,7 @@ export type ParsedWorkbook = {
 };
 
 export function crc32(buffer: Buffer): number {
-  let crc = 0xffffffff;
-  for (const byte of buffer) crc = CRC32_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
-  return (crc ^ 0xffffffff) >>> 0;
+  return zlib.crc32(buffer);
 }
 
 export function cellParts(reference: unknown): WorkbookCellParts | null {

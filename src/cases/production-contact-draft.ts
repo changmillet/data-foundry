@@ -18,6 +18,7 @@ import {
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { inside } from "../lib/foundry-runtime-cache.ts";
 import { parseFreshIntentBoundAuthReceipt, sha256Json } from "../lib/identity-preflight-proof.ts";
 import {
   contactPayload,
@@ -228,8 +229,7 @@ export async function runProductionContactDraftCase(
       mkdirSync(outParent, { recursive: true, mode: 0o700 });
       if (!lstatSync(outParent).isDirectory()) throw new Error("not a directory");
       const realParent = realpathSync(outParent);
-      const relativeRealParent = path.relative(root, realParent);
-      if (relativeRealParent.startsWith(`..${path.sep}`) || path.isAbsolute(relativeRealParent)) {
+      if (!inside(root, realParent)) {
         throw new Error("parent escaped repository");
       }
       if (!outParentExisted && process.platform !== "win32") chmodSync(outParent, 0o700);

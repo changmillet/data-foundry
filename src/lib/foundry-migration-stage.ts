@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { FoundryContextError } from "./foundry-runtime-context.ts";
+import { inside } from "./foundry-runtime-cache.ts";
 import {
   migrationCredentialPath,
   type FoundryWorkspaceMigrationPlan,
@@ -32,14 +33,6 @@ function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))
     fail("migration_document_invalid", "Migration evidence must be a JSON object.");
   return value as Record<string, unknown>;
-}
-
-function inside(root: string, target: string): boolean {
-  const relative = path.relative(root, target);
-  return (
-    !relative ||
-    (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`))
-  );
 }
 
 export function normalizeMigrationStagePath(value: string): string {

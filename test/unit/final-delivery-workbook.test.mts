@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { cellParts, columnNumber, parseWorkbook } from "../../src/lib/final-delivery-workbook.ts";
+import zlib from "node:zlib";
+import {
+  cellParts,
+  columnNumber,
+  crc32,
+  parseWorkbook,
+} from "../../src/lib/final-delivery-workbook.ts";
 import { parseXmlDocument } from "../../src/lib/final-delivery-xml.ts";
 import { sheetXml, storedZip, workbookBuffer } from "../fixtures/final-delivery-fixtures.ts";
 
@@ -55,6 +61,19 @@ test("workbook parsing binds exact sheet order, cells, and scanned text", () => 
   assert.deepEqual([...(workbook.sheets.get("Summary")?.populatedRows ?? [])], [1, 2]);
   assert.match(workbook.scanText, /summary-1/u);
   assert.match(workbook.scanText, /evidence-1/u);
+});
+
+test("crc32 delegates to Node native zlib.crc32 and matches IEEE 802.3 test vectors", () => {
+  const vectors = [
+    { input: Buffer.alloc(0), expected: 0 },
+    { input: Buffer.from("123456789", "utf8"), expected: 0xcbf43926 },
+    { input: Buffer.from([0x00, 0xff, 0x80, 0x7f, 0xde, 0xad, 0xbe, 0xef]), expected: null },
+  ];
+  for (const vector of vectors) {
+    const native = zlib.crc32(vector.input);
+    assert.equal(crc32(vector.input), native);
+    if (vector.expected !== null) assert.equal(crc32(vector.input), vector.expected);
+  }
 });
 
 test("workbook parsing derives cell references and columns exactly", () => {

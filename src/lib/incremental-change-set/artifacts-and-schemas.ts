@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ErrorObject } from "ajv";
 import { createAjv2020 } from "../ajv2020-factory.ts";
+import { inside } from "../foundry-runtime-cache.ts";
 import {
   SHA256_PATTERN,
   TERMINAL_SUCCESS_RECEIPT_SCHEMA,
@@ -16,16 +17,11 @@ import {
   type TerminalSuccessBinding,
 } from "./types-and-primitives.ts";
 
-function pathInside(root: string, candidate: string): boolean {
-  const relative = path.relative(root, candidate);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
-}
-
 function resolveLexicalInside(repoRoot: string, value: unknown, label: string): string {
   const token = asToken(value);
   if (!token) throw new Error(`${label} is required.`);
   const resolved = path.resolve(repoRoot, token);
-  if (!pathInside(repoRoot, resolved)) throw new Error(`${label} must be inside the repository.`);
+  if (!inside(repoRoot, resolved)) throw new Error(`${label} must be inside the repository.`);
   return resolved;
 }
 
@@ -36,7 +32,7 @@ export function resolveInputInside(repoRoot: string, value: unknown, label: stri
   }
   const realRepoRoot = fs.realpathSync(repoRoot);
   const realPath = fs.realpathSync(resolved);
-  if (!pathInside(realRepoRoot, realPath) || !fs.statSync(realPath).isFile()) {
+  if (!inside(realRepoRoot, realPath) || !fs.statSync(realPath).isFile()) {
     throw new Error(`${label} must resolve to a regular file inside the repository.`);
   }
   return realPath;
@@ -47,7 +43,7 @@ export function resolveFreshOutputInside(repoRoot: string, value: unknown, label
   if (fs.existsSync(resolved)) throw new Error(`${label} must not already exist.`);
   const realRepoRoot = fs.realpathSync(repoRoot);
   const parent = fs.realpathSync(path.dirname(resolved));
-  if (!pathInside(realRepoRoot, parent) || !fs.statSync(parent).isDirectory()) {
+  if (!inside(realRepoRoot, parent) || !fs.statSync(parent).isDirectory()) {
     throw new Error(`${label} parent must resolve inside the repository.`);
   }
   return path.join(parent, path.basename(resolved));
