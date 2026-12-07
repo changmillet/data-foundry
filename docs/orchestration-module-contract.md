@@ -45,8 +45,8 @@ checkPaths:
   - package.json
   - pnpm-lock.yaml
 lastReviewedAt: 2026-12-07
-lastReviewedCommit: 862ae3b77ab0e6781626d8dbb68dbb601f4a3bb4
-lastReviewedNote: "Reviewed final existing-output capture verification on the working delta based on baaa384e. Current writer/runtime/job/profile and source/input checks run before, between and after two fresh output reads; an independent P2 report-before-capture late-drift repro is fixed, including a caught error returning previously written JSON. New receipt publication reloads current writer/Task/runtime and preserves final input verification; ordinary bytewriters, cached replay, sorted depth-first roster, index CAS and authority/science remain unchanged. Focused59/59 and wholeadoption23/23 pass; latejob2RED->2GREEN and retainedCLI first/second/caught negatives are recorded. No cross-operation hash cache or filesystem-wide atomicity claim. baaa preparation remained unused,87bd Native19/20 failed history remains preserved; new full Source/emitted/installed/native qualification is pending. No originalDATA requery/default034/science/release change."
+lastReviewedCommit: 3643d8b8455569bfe34b3e5b27c039f20af2eba3
+lastReviewedNote: "Foundry #359: reviewed Tier-2 hardening across retention/prune boundary checks, post-batch shared-context-cache eviction under the CLI batch lock, per-instance library batch runtime isolation with strategy-bound rerun commands, UTF-8/spawn-error-safe stage execution, and parallel identity preflight dry-run/headless/dedupe fixes; orchestration ownership, module budgets, zero-cycle invariants, and public CLI boundaries remain unchanged."
 related:
   - https://github.com/tiangong-lca/data-foundry/issues/70
   - https://github.com/tiangong-lca/tiangong-cli/issues/232

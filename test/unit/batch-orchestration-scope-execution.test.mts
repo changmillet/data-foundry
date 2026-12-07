@@ -6,6 +6,9 @@ import test from "node:test";
 import { pathToFileURL } from "node:url";
 
 import { createBafuBatchImportRunCommands } from "../../src/commands/bafu-batch-import-run.ts";
+import { createUslciBatchImportRunCommands } from "../../src/commands/uslci-batch-import-run.ts";
+import { createWorldsteelBatchImportRunCommands } from "../../src/commands/worldsteel-batch-import-run.ts";
+import { createLibraryBatchRuntimeHelpers } from "../../src/lib/batch-orchestration/library-batch-runtime-helpers.ts";
 import { createBatchScopePreparationService } from "../../src/lib/batch-orchestration/scope-preparation.ts";
 import { createBafuScopeResumeContract } from "../../src/lib/batch-orchestration/scope-resume-contract.ts";
 import { createBafuScopeSourceContent } from "../../src/lib/batch-orchestration/scope-source-content.ts";
@@ -603,5 +606,242 @@ test("verified resume keeps exact report and ledger bytes across the single-scop
     assert.deepEqual(actualByteContracts, byteContracts);
   } finally {
     fs.rmSync(fixtureRoot, { recursive: true, force: true });
+  }
+});
+
+test("USLCI and Worldsteel batch runners isolate strategy, repoRoot, errors, and rerun commands", async () => {
+  const rootA = path.join(repoRoot, "tmp", `batch-isolation-a-${process.pid}-${Date.now()}`);
+  const rootB = path.join(repoRoot, "tmp", `batch-isolation-b-${process.pid}-${Date.now()}`);
+  fs.rmSync(rootA, { recursive: true, force: true });
+  fs.rmSync(rootB, { recursive: true, force: true });
+
+  const makeDeps = (rootDir: string) => ({
+    repoRoot: rootDir,
+    asText: textValue,
+    booleanOption: (value: unknown) => value === true || value === "true",
+    datasetIdentity,
+    directoryExists: (filePath: string | null) =>
+      Boolean(filePath) && fs.existsSync(filePath!) && fs.statSync(filePath!).isDirectory(),
+    fileExists: (filePath: string | null) =>
+      Boolean(filePath) && fs.existsSync(filePath!) && fs.statSync(filePath!).isFile(),
+    integerOption: (value: unknown, fallback: number | null) => {
+      const parsed = Number.parseInt(String(value ?? ""), 10);
+      return Number.isFinite(parsed) ? parsed : fallback;
+    },
+    normalizedList: (value: unknown) =>
+      value == null
+        ? []
+        : (Array.isArray(value) ? value : String(value).split(","))
+            .map((entry) => String(entry).trim())
+            .filter(Boolean),
+    nowIso: () => "2026-08-29T00:00:00.000Z",
+    readJson,
+    readJsonLines: (filePath: string) => (fs.existsSync(filePath) ? readJsonLines(filePath) : []),
+    repoRelativeMaybe: (filePath: string | null) =>
+      filePath ? path.relative(rootDir, filePath).split(path.sep).join("/") : null,
+    resolveRepoPath: (filePath: string | null) =>
+      filePath ? (path.isAbsolute(filePath) ? filePath : path.join(rootDir, filePath)) : null,
+    shellQuote: (value: unknown) => String(value),
+    writeJson,
+    writeJsonLines,
+  });
+
+  try {
+    // Initialize all three commands sequentially (like dev-cli.ts) across two distinct roots.
+    const bafuA = createBafuBatchImportRunCommands(makeDeps(rootA));
+    const uslciA = createUslciBatchImportRunCommands(makeDeps(rootA));
+    const worldsteelB = createWorldsteelBatchImportRunCommands(makeDeps(rootB));
+
+    // Help commands must remain isolated per instance (no last-init-wins overwrite).
+    const bafuHelp = await bafuA.runDatasetBafuBatchImportRun({ help: true });
+    const uslciHelp = (await uslciA.runDatasetUslciBatchImportRun({ help: true })) as JsonRecord;
+    const wsHelp = (await worldsteelB.runDatasetWorldsteelBatchImportRun({
+      help: true,
+    })) as JsonRecord;
+    assert.equal(bafuHelp.command, "dataset-bafu-batch-import-run");
+    assert.equal(uslciHelp.command, "dataset-uslci-batch-import-run");
+    assert.equal(wsHelp.command, "dataset-worldsteel-batch-import-run");
+
+    // Set up minimal fixtures under rootA and rootB to verify error message + rerun_command.
+    for (const rootDir of [rootA, rootB]) {
+      const runDir = path.join(rootDir, "run");
+      const bundlesDir = path.join(rootDir, "bundles");
+      const schemaDir = path.join(rootDir, "schemas");
+      fs.mkdirSync(path.join(bundlesDir, processId), { recursive: true });
+      writeRequiredBatchInputs(runDir, schemaDir);
+      writeJsonLines(path.join(runDir, "ready-scopes.jsonl"), [
+        { process_id: processId, process_version: "00.00.001" },
+      ]);
+    }
+
+    // Missing --commit/--preflight-only names the active strategy command, never hardcoded BAFU.
+    await assert.rejects(
+      async () =>
+        uslciA.runDatasetUslciBatchImportRun({
+          runDir: "run",
+          scopeFile: "run/ready-scopes.jsonl",
+          processBundlesDir: "bundles",
+          outDir: "out-err",
+        }),
+      /dataset-uslci-batch-import-run requires --commit/u,
+    );
+    await assert.rejects(
+      async () =>
+        worldsteelB.runDatasetWorldsteelBatchImportRun({
+          runDir: "run",
+          scopeFile: "run/ready-scopes.jsonl",
+          processBundlesDir: "bundles",
+          outDir: "out-err",
+        }),
+      /dataset-worldsteel-batch-import-run requires --commit/u,
+    );
+
+    // Run USLCI and Worldsteel commit against a missing-bundle scope so preparation fails/blocks
+    // and writes blocked.scopes.human-review.jsonl with the strategy-specific rerun_command.
+    await uslciA.runDatasetUslciBatchImportRun({
+      runDir: "run",
+      scopeFile: "run/ready-scopes.jsonl",
+      processBundlesDir: "bundles",
+      tidasSchemaDir: "schemas",
+      outDir: "out-uslci",
+      commit: true,
+      targetUserId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+      parallel: 1,
+    });
+    const readOptionalJsonLines = (filePath: string) =>
+      fs.existsSync(filePath) ? readJsonLines(filePath) : [];
+    const uslciRows = [
+      ...readOptionalJsonLines(
+        path.join(rootA, "out-uslci", "import-ledger", "blocked.scopes.human-review.jsonl"),
+      ),
+      ...readOptionalJsonLines(
+        path.join(rootA, "out-uslci", "import-ledger", "failed.scopes.retry.jsonl"),
+      ),
+    ];
+    assert.ok(uslciRows.length >= 1, "expected USLCI scope to emit a blocked or retry ledger row");
+    assert.match(String(uslciRows[0].rerun_command), /\bdataset-uslci-batch-import-run\b/u);
+    assert.doesNotMatch(String(uslciRows[0].rerun_command), /\bdataset-bafu-batch-import-run\b/u);
+
+    await worldsteelB.runDatasetWorldsteelBatchImportRun({
+      runDir: "run",
+      scopeFile: "run/ready-scopes.jsonl",
+      processBundlesDir: "bundles",
+      tidasSchemaDir: "schemas",
+      outDir: "out-ws",
+      commit: true,
+      targetUserId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+      parallel: 1,
+    });
+    const wsRows = [
+      ...readOptionalJsonLines(
+        path.join(rootB, "out-ws", "import-ledger", "blocked.scopes.human-review.jsonl"),
+      ),
+      ...readOptionalJsonLines(
+        path.join(rootB, "out-ws", "import-ledger", "failed.scopes.retry.jsonl"),
+      ),
+    ];
+    assert.ok(
+      wsRows.length >= 1,
+      "expected Worldsteel scope to emit a blocked or retry ledger row",
+    );
+    assert.match(String(wsRows[0].rerun_command), /\bdataset-worldsteel-batch-import-run\b/u);
+    assert.doesNotMatch(String(wsRows[0].rerun_command), /\bdataset-bafu-batch-import-run\b/u);
+  } finally {
+    fs.rmSync(rootA, { recursive: true, force: true });
+    fs.rmSync(rootB, { recursive: true, force: true });
+  }
+});
+
+test("runStage preserves split multi-byte UTF-8 chunks, bounds output, and settles on spawn error", async () => {
+  const workRoot = path.join(repoRoot, "tmp", `run-stage-utf8-${process.pid}-${Date.now()}`);
+  const logDir = path.join(workRoot, "logs");
+  fs.mkdirSync(logDir, { recursive: true });
+  try {
+    const helpers = createLibraryBatchRuntimeHelpers({
+      getRuntime: () => ({
+        nowIso: () => "2026-08-29T00:00:00.000Z",
+        resolveRepoPath: (value) => (value ? path.resolve(workRoot, String(value)) : null),
+        repoRelativeMaybe: (filePath) =>
+          filePath ? path.relative(workRoot, filePath).split(path.sep).join("/") : null,
+        fileExists: (filePath) => Boolean(filePath && fs.existsSync(filePath)),
+        directoryExists: (filePath) =>
+          Boolean(filePath && fs.existsSync(filePath) && fs.statSync(filePath).isDirectory()),
+        readJson,
+        readJsonLines: (filePath) => readJsonLines(filePath),
+        writeJson,
+        writeJsonLines,
+        asText: textValue,
+        booleanOption: (value) => value === true || value === "true",
+        integerOption: (value, fallback = null) => {
+          const parsed = Number.parseInt(String(value ?? ""), 10);
+          return Number.isFinite(parsed) ? parsed : fallback;
+        },
+        normalizedList: () => [],
+        shellQuote: (value) => value,
+        datasetIdentity,
+      }),
+      repoRoot: workRoot,
+      foundryEntryPath: "src/dev-cli.ts",
+    });
+
+    // Emit >96 KB JSON containing multi-byte UTF-8 split intentionally mid-character across writes.
+    const utf8Unit = "电力生产与供应-Wärmepumpe-Öl-";
+    const script = [
+      `const payload = JSON.stringify({ status: "ok", text: ${JSON.stringify(utf8Unit)}.repeat(2500) });`,
+      "const buf = Buffer.from(payload, 'utf8');",
+      "let pos = 0;",
+      "function pump() {",
+      "  if (pos >= buf.length) return;",
+      // Prime step (1009 bytes) guarantees splitting 2-byte and 3-byte UTF-8 sequences across chunks.
+      "  const next = Math.min(buf.length, pos + 1009);",
+      "  process.stdout.write(buf.subarray(pos, next));",
+      "  pos = next;",
+      "  setImmediate(pump);",
+      "}",
+      "pump();",
+    ].join("\n");
+    const utf8Result = await helpers.runStage({
+      stage: "utf8.split",
+      command: [process.execPath, "-e", script],
+      logDir,
+    });
+    assert.equal(utf8Result.exit_code, 0);
+    assert.ok(utf8Result.json, "expected valid parsed JSON from split UTF-8 stream");
+    const decodedText = String(utf8Result.json.text ?? "");
+    assert.equal(decodedText.includes("\uFFFD"), false, "multi-byte UTF-8 must not corrupt");
+    assert.equal(decodedText, utf8Unit.repeat(2500));
+
+    // Output exceeding maxOutputBytes is bounded cleanly without crashing or returning partial JSON.
+    const cappedResult = await helpers.runStage({
+      stage: "utf8.capped",
+      command: [
+        process.execPath,
+        "-e",
+        "process.stdout.write('{\"a\":\"' + 'x'.repeat(2048) + '\"}')",
+      ],
+      logDir,
+      maxOutputBytes: 256,
+    });
+    assert.equal(cappedResult.exit_code, 0);
+    assert.equal(cappedResult.json, null);
+    const cappedStdout = fs.readFileSync(path.join(logDir, "utf8.capped.stdout.log"), "utf8");
+    assert.match(cappedStdout, /\[stdout truncated at 256 bytes\]/u);
+
+    // Spawn error (ENOENT) must settle immediately instead of hanging forever.
+    const spawnErrResult = await Promise.race([
+      helpers.runStage({
+        stage: "spawn.enoent",
+        command: [path.join(workRoot, "nonexistent-binary-for-foundry-359")],
+        logDir,
+      }),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("runStage hung on ENOENT spawn error")), 5_000),
+      ),
+    ]);
+    assert.equal(spawnErrResult.exit_code, 1);
+    const errStderr = fs.readFileSync(path.join(logDir, "spawn.enoent.stderr.log"), "utf8");
+    assert.match(errStderr, /ENOENT/u);
+  } finally {
+    fs.rmSync(workRoot, { recursive: true, force: true });
   }
 });

@@ -9,6 +9,8 @@ import { batchRunLockPath } from "@tiangong-lca/cli/batch";
 import { runLockedCliBatch } from "../../src/lib/batch-orchestration/cli-bounded-batch-runner.ts";
 import { runFoundryScopeBatch } from "../../src/lib/batch-orchestration/foundry-scope-batch-runner.ts";
 import { createScopeResumeContract } from "../../src/lib/batch-orchestration/scope-resume-contract.ts";
+import { createSharedContextCachePruner } from "../../src/lib/batch-orchestration/shared-context-cache-prune.ts";
+import { buildSharedAuthoringContextBundle } from "../../src/lib/import-curation/internal/workflow-authoring-context-bundle.ts";
 
 test("BAFU command delegates claims to the locked CLI batch boundary", () => {
   const facadeSource = fs.readFileSync(
@@ -233,5 +235,116 @@ test("Foundry scope adapter serializes one family while independent scope work c
     );
   } finally {
     fs.rmSync(runPath, { recursive: true, force: true });
+  }
+});
+
+test("shared context cache pruning is deferred until all concurrent batch workers finish", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "foundry-batch-cache-race-"));
+  const runDir = path.join(root, "run");
+  const cacheDir = path.join(runDir, "shared-context-cache");
+  fs.mkdirSync(cacheDir, { recursive: true });
+  const cacheFileA = path.join(cacheDir, "authoring.a.json");
+  const cacheFileB = path.join(cacheDir, "authoring.b.json");
+  fs.writeFileSync(cacheFileA, JSON.stringify({ owner: "scope-a" }));
+  fs.writeFileSync(cacheFileB, JSON.stringify({ owner: "scope-b" }));
+  const pruner = createSharedContextCachePruner({
+    nowIso: () => "2026-08-29T00:00:00.000Z",
+    repoRelative: (filePath) => path.relative(root, filePath).split(path.sep).join("/"),
+    resolveRepoPath: (value) =>
+      value
+        ? path.isAbsolute(String(value))
+          ? String(value)
+          : path.join(root, String(value))
+        : null,
+  });
+
+  let releaseScopeB: (() => void) | null = null;
+  let scopeAFinished = false;
+  let scopeBReadAfterScopeA = "";
+  let afterBatchLockPresent = false;
+  let activeWorkers = 0;
+  let activeWorkersAtPrune = -1;
+
+  try {
+    const scopeBReady = new Promise<void>((resolve) => {
+      releaseScopeB = resolve;
+    });
+    const result = await runFoundryScopeBatch({
+      runPath: runDir,
+      outDirIdentity: "run",
+      scopeFileIdentity: "ready-scopes.jsonl",
+      pauseFileIdentity: null,
+      command: "dataset-bafu-batch-import-run",
+      profile: "bafu",
+      targetUserId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+      stateCode: 0,
+      selectionOrder: "input-order",
+      stopAfterBlocked: null,
+      maxConcurrency: 2,
+      items: [{ id: "scope-a" }, { id: "scope-b" }],
+      getScopeKey: (scope) => scope.id,
+      getScopeResumeContract: (scope) =>
+        createScopeResumeContract({
+          identityKey: scope.id,
+          content: scope,
+          policy: { profile: "bafu" },
+          executable: { cli: "0.4.6" },
+        }),
+      getFamilyPolicy: (scope) => ({
+        familyGroupKey: `independent:${scope.id}`,
+        optimizationRole: "standard",
+      }),
+      executeScope: async (scope) => {
+        activeWorkers += 1;
+        try {
+          if (scope.id === "scope-a") {
+            await new Promise<void>((resolve) => setImmediate(resolve));
+            scopeAFinished = true;
+            releaseScopeB?.();
+            return { process_id: scope.id, status: "verified" };
+          }
+          await scopeBReady;
+          assert.equal(scopeAFinished, true);
+          // Must still exist after sibling scope-a completed!
+          scopeBReadAfterScopeA = fs.readFileSync(cacheFileB, "utf8");
+          return { process_id: scope.id, status: "verified" };
+        } finally {
+          activeWorkers -= 1;
+        }
+      },
+      recoverScopeFailure: (scope) => ({ process_id: scope.id, status: "failed" }),
+      recoverScopeMutation: () => null,
+      summarizeScope: (_scope, res) => res,
+      afterBatch: () => {
+        activeWorkersAtPrune = activeWorkers;
+        afterBatchLockPresent = fs.existsSync(batchRunLockPath(runDir));
+        pruner.prune({ runDir, maxEntries: 1 });
+      },
+      pauseRequested: () => false,
+    });
+    assert.equal(result.results.length, 2);
+    assert.equal(scopeBReadAfterScopeA, JSON.stringify({ owner: "scope-b" }));
+    assert.equal(activeWorkersAtPrune, 0);
+    assert.equal(afterBatchLockPresent, true);
+    assert.deepEqual(fs.readdirSync(cacheDir), []);
+
+    // Atomic shared context bundle writes leave zero temporary files behind.
+    const bundleOut = path.join(root, "authoring-out");
+    const built = buildSharedAuthoringContextBundle(
+      root,
+      bundleOut,
+      [],
+      { scope: "test" },
+      {
+        sharedContextCacheDir: cacheDir,
+      },
+    );
+    assert.equal(fs.existsSync(built.path), true);
+    assert.deepEqual(
+      fs.readdirSync(cacheDir).filter((name) => name.includes(".tmp-")),
+      [],
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });

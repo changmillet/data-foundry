@@ -27,8 +27,8 @@ checkPaths:
   - specs/import-profiles.json
   - test/README.md
 lastReviewedAt: 2026-12-07
-lastReviewedCommit: 862ae3b77ab0e6781626d8dbb68dbb601f4a3bb4
-lastReviewedNote: "Foundry #306: retired completed historical JS-to-TS wave migration scaffolding tests in favor of zero-javascript-ratchet and toolchain-contract, and added stat-guarded immutable component digest caching; navigation owners and runtime boundaries remain unchanged."
+lastReviewedCommit: 3643d8b8455569bfe34b3e5b27c039f20af2eba3
+lastReviewedNote: "Foundry #359: reviewed Tier-2 hardening across batch retention/prune path guards, parallel identity preflight dry-run/sharding deduplication, headless access-token receipt alignment, post-batch shared-context-cache pruning and atomic bundle writes, per-instance library batch runtime isolation and strategy-bound rerun commands, single-pass _fusion_lib read-only SQL lexing, and UTF-8/spawn-error-safe runStage handling; navigation owners, module budgets, and runtime boundaries remain unchanged."
 ---
 
 # Foundry AI Navigation

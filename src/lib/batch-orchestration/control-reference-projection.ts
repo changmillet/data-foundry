@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { inside } from "../foundry-runtime-context-fs.ts";
+
 type JsonRecord = Record<string, unknown>;
 
 export interface ControlReferenceProjectionAdapter {
@@ -21,11 +23,6 @@ export interface ProjectedControlReference {
 
 function isRecord(value: unknown): value is JsonRecord {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function inside(directory: string, candidate: string): boolean {
-  const relative = path.relative(directory, candidate);
-  return relative === "" || (!relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
 
 function looksLikeFileLocator(value: string): boolean {

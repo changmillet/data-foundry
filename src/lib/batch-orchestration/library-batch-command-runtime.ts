@@ -1,8 +1,8 @@
 export {
   bafuBatchImportRunTestHooks,
   createBafuBatchImportRunCommands,
+  createBafuBatchImportRunTestHooks,
   createLibraryBatchImportRunCommands,
-  filterAuthoringTaskManifestToRows,
 } from "./bafu-batch-command-runtime.ts";
 export {
   BAFU_BATCH_PROFILE_CONFIG,

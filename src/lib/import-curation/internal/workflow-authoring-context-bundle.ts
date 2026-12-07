@@ -1,5 +1,7 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import process from "node:process";
 import { type DatasetType, datasetTypePlural } from "./dataset-types.ts";
 import { sha256Text } from "./hash-utils.ts";
 import {
@@ -514,7 +516,25 @@ export function buildSharedAuthoringContextBundle(
       cacheReused = false;
     }
   }
-  if (!cacheReused) writeJson(bundlePath, bundle);
+  if (!cacheReused) {
+    fs.mkdirSync(path.dirname(bundlePath), { recursive: true });
+    const tempPath = `${bundlePath}.tmp-${process.pid}-${crypto.randomUUID()}`;
+    try {
+      fs.writeFileSync(tempPath, `${JSON.stringify(bundle, null, 2)}\n`);
+      fs.renameSync(tempPath, bundlePath);
+    } catch (error) {
+      fs.rmSync(tempPath, { force: true });
+      let racedMatch = false;
+      if (cacheDir && fileExists(bundlePath)) {
+        try {
+          racedMatch = readJson<JsonRecord>(bundlePath).sha256 === bundle.sha256;
+        } catch {
+          racedMatch = false;
+        }
+      }
+      if (!racedMatch) throw error;
+    }
+  }
   return {
     path: bundlePath,
     bundle,

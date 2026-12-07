@@ -3,7 +3,6 @@ import path from "node:path";
 import type { SchemaPaths } from "../bafu-classification/schema-repair.ts";
 import { resolveInstalledTiangongLcaCliPackage } from "../foundry-runtime-utils.ts";
 import {
-  DEFAULT_BATCH_COMMAND_NAME,
   type JsonRecord,
   type LibraryBatchProfileStrategy,
 } from "./library-batch-profile-strategy.ts";
@@ -166,7 +165,7 @@ export function resolveBatchRunConfig({
   const preflightOnly = booleanOption(options.preflightOnly || options.planOnly);
   if (!commit && !preflightOnly) {
     throw new Error(
-      `${DEFAULT_BATCH_COMMAND_NAME} requires --commit for remote writes, or --preflight-only for a read-only execution plan.`,
+      `${strategy.commandName} requires --commit for remote writes, or --preflight-only for a read-only execution plan.`,
     );
   }
   const targetUserId = asText(options.targetUserId);

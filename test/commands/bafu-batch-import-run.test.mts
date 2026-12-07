@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  bafuBatchImportRunTestHooks,
-  createBafuBatchImportRunCommands,
-  filterAuthoringTaskManifestToRows,
-} from "../../src/commands/bafu-batch-import-run.ts";
+import { createBafuBatchImportRunTestHooks } from "../../src/commands/bafu-batch-import-run.ts";
 import {
   createFileArtifactFact,
   createFoundryCommandSpec,
@@ -30,14 +26,6 @@ const processId = "11111111-2222-4333-8444-555555555555";
 
 type JsonRecord = Record<string, unknown>;
 type DatasetType = keyof typeof DATASET_ROOT_KEYS;
-type DependencyFactory = (dependencies: never) => unknown;
-
-function bindFactory<Factory extends DependencyFactory>(
-  factory: Factory,
-  dependencies: unknown,
-): ReturnType<Factory> {
-  return factory(dependencies as never) as ReturnType<Factory>;
-}
 
 function record(value: unknown): JsonRecord {
   return typeof value === "object" && value !== null ? (value as JsonRecord) : {};
@@ -84,7 +72,7 @@ function datasetIdentity(row: JsonRecord, type: DatasetType) {
   };
 }
 
-bindFactory(createBafuBatchImportRunCommands, {
+const bafuBatchImportRunTestHooks = createBafuBatchImportRunTestHooks({
   asText: textValue,
   booleanOption: (value: unknown) => value === true || value === "true",
   datasetIdentity,
@@ -115,6 +103,7 @@ bindFactory(createBafuBatchImportRunCommands, {
   writeJson,
   writeJsonLines,
 });
+const { filterAuthoringTaskManifestToRows } = bafuBatchImportRunTestHooks;
 
 function writeTextFile(filePath: string, text = "{}\n"): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });

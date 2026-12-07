@@ -21,8 +21,8 @@ checkPaths:
   - src/commands/**
   - src/lib/**
 lastReviewedAt: 2026-12-07
-lastReviewedCommit: d76ba7ff770d600d252324dba94099a50d32d5cb
-lastReviewedNote: "Foundry #350: added strictly read-only reports/_fusion_lib/ shared Python audit helpers and reports/run.sh launcher, aligned @tiangong-lca/cli to 0.4.6 with sibling drift warning, hardened storage:check git-ignore enforcement, and added docs/workspace-retention-policy.md; zero DB write authority or private CLI internal imports added to Foundry."
+lastReviewedCommit: 3643d8b8455569bfe34b3e5b27c039f20af2eba3
+lastReviewedNote: "Foundry #359: hardened Foundry-local path boundary checks, fail-closed unsafe retention/cache pruning, finalize/identity-preflight dry-run and headless auth alignment, post-batch shared-context cache pruning, per-run batch strategy isolation, read-only SQL lexical scanning in reports/_fusion_lib/db.py, and runStage UTF-8/spawn-error handling; zero DB write authority, auth ownership, or sibling capability boundaries changed."
 ---
 
 # Capability Ownership Policy

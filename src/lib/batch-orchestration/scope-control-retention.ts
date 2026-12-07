@@ -66,6 +66,7 @@ function blockedResult(
     | "blocked_missing_control_evidence"
     | "blocked_unsafe_scope_entry",
   findings: JsonRecord[],
+  persist = true,
 ) {
   const pruneReportPath = path.join(scopeDir, "scope-prune-report.json");
   const report = {
@@ -77,22 +78,24 @@ function blockedResult(
     findings,
     automatic_prune_performed: false,
   };
-  writeJson(pruneReportPath, report);
-  const scopeReportPath = path.join(scopeDir, "scope-run-report.json");
-  if (fs.existsSync(scopeReportPath)) {
-    const scopeReport = readJson(scopeReportPath);
-    writeJson(scopeReportPath, {
-      ...scopeReport,
-      control_evidence: {
-        status,
-        prune_report: adapter.repoRelative(pruneReportPath),
-        findings: findings.length,
-      },
-      files: {
-        ...(isRecord(scopeReport.files) ? scopeReport.files : {}),
-        scope_prune_report: adapter.repoRelative(pruneReportPath),
-      },
-    });
+  if (persist) {
+    writeJson(pruneReportPath, report);
+    const scopeReportPath = path.join(scopeDir, "scope-run-report.json");
+    if (fs.existsSync(scopeReportPath)) {
+      const scopeReport = readJson(scopeReportPath);
+      writeJson(scopeReportPath, {
+        ...scopeReport,
+        control_evidence: {
+          status,
+          prune_report: adapter.repoRelative(pruneReportPath),
+          findings: findings.length,
+        },
+        files: {
+          ...(isRecord(scopeReport.files) ? scopeReport.files : {}),
+          scope_prune_report: adapter.repoRelative(pruneReportPath),
+        },
+      });
+    }
   }
   return { ...report, artifacts: [] as ScopeControlArtifactEntry[] };
 }
@@ -100,7 +103,10 @@ function blockedResult(
 export function createScopeControlRetentionService(adapter: ScopeControlRetentionAdapter) {
   const verifyReceipt = (scopeDir: string) => verifyScopeControlReceipt(scopeDir, adapter);
 
-  function retainAndPruneExact({ scopeDir, storeDir }: { scopeDir: string; storeDir: string }) {
+  function retainAndPruneExact(
+    { scopeDir, storeDir }: { scopeDir: string; storeDir: string },
+    safety: { scopeVerifiedSafe: boolean },
+  ) {
     const absoluteScope = path.resolve(scopeDir);
     const absoluteStore = path.resolve(storeDir);
     const repoRoot = adapter.resolveRepoPath(".");
@@ -113,10 +119,15 @@ export function createScopeControlRetentionService(adapter: ScopeControlRetentio
       firstSymlinkOnPath(repoRoot, absoluteStore) ||
       firstUnsafeScopeEntry(absoluteScope);
     if (unsafe) {
-      return blockedResult(absoluteScope, adapter, "blocked_unsafe_scope_entry", [
-        { code: "unsafe_scope_or_store_path", path: String(unsafe || absoluteStore) },
-      ]);
+      return blockedResult(
+        absoluteScope,
+        adapter,
+        "blocked_unsafe_scope_entry",
+        [{ code: "unsafe_scope_or_store_path", path: String(unsafe || absoluteStore) }],
+        false,
+      );
     }
+    safety.scopeVerifiedSafe = true;
     const receiptPath = path.join(absoluteScope, "scope-control-receipt.json");
     if (fs.existsSync(receiptPath)) {
       const verification = verifyReceipt(absoluteScope);
@@ -152,7 +163,7 @@ export function createScopeControlRetentionService(adapter: ScopeControlRetentio
       linkFile: adapter.linkFile,
     });
     const artifacts: ScopeControlArtifactEntry[] = references.map((reference) => {
-      if (!reference.inside_scope) {
+      if (!reference.inside_scope || !reference.exists) {
         return {
           role: reference.role,
           roles: reference.roles,
@@ -162,21 +173,7 @@ export function createScopeControlRetentionService(adapter: ScopeControlRetentio
           original_locator: reference.original_locator,
           store_locator: null,
           storage_mode: null,
-          retention: "external_unmanaged",
-          required_for_control: false,
-        };
-      }
-      if (!reference.exists) {
-        return {
-          role: reference.role,
-          roles: reference.roles,
-          artifact_id: null,
-          bytes: null,
-          sha256: null,
-          original_locator: reference.original_locator,
-          store_locator: null,
-          storage_mode: null,
-          retention: "missing_before_retention",
+          retention: reference.inside_scope ? "missing_before_retention" : "external_unmanaged",
           required_for_control: false,
         };
       }
@@ -296,8 +293,9 @@ export function createScopeControlRetentionService(adapter: ScopeControlRetentio
   }
 
   function retainAndPrune(input: { scopeDir: string; storeDir: string }) {
+    const safety = { scopeVerifiedSafe: false };
     try {
-      return retainAndPruneExact(input);
+      return retainAndPruneExact(input, safety);
     } catch (error) {
       return blockedResult(
         path.resolve(input.scopeDir),
@@ -310,6 +308,7 @@ export function createScopeControlRetentionService(adapter: ScopeControlRetentio
             error_code: (error as NodeJS.ErrnoException | null)?.code ?? null,
           },
         ],
+        safety.scopeVerifiedSafe,
       );
     }
   }

@@ -16,22 +16,41 @@ function writeJson(filePath: string, value: unknown): void {
 export function createSharedContextCachePruner(adapter: SharedContextCachePruneAdapter) {
   function prune({ runDir, maxEntries }: { runDir: string; maxEntries: number }) {
     const cacheDir = path.join(runDir, "shared-context-cache");
+    const reportPath = path.join(runDir, "shared-context-cache-prune-report.json");
+    const repoRoot = adapter.resolveRepoPath(".");
+    const runDirUnsafe =
+      !repoRoot ||
+      !pathIsInside(repoRoot, runDir) ||
+      firstSymlinkOnPath(repoRoot, runDir) ||
+      firstSymlinkOnPath(repoRoot, reportPath);
+    if (runDirUnsafe) {
+      return {
+        schema: "tiangong-foundry.shared-context-cache-prune-report.v1",
+        generated_at_utc: adapter.nowIso(),
+        status: "blocked_unsafe_cache_path",
+        cache_dir: adapter.repoRelative(cacheDir),
+        automatic_prune_performed: false,
+        findings: [
+          {
+            code: "unsafe_cache_path",
+            path: adapter.repoRelative(
+              typeof runDirUnsafe === "string" ? runDirUnsafe : path.resolve(runDir),
+            ),
+          },
+        ],
+        counts: { input_entries: 0, removed_entries: 0, failed_entries: 0 },
+      };
+    }
     let names: string[];
     try {
       names = fs.readdirSync(cacheDir).sort();
     } catch {
-      return;
+      return null;
     }
-    if (names.length <= maxEntries) return;
-    const reportPath = path.join(runDir, "shared-context-cache-prune-report.json");
-    const repoRoot = adapter.resolveRepoPath(".");
-    const unsafe =
-      !repoRoot ||
-      !pathIsInside(repoRoot, runDir) ||
-      firstSymlinkOnPath(repoRoot, runDir) ||
-      firstUnsafeScopeEntry(cacheDir);
+    if (names.length <= maxEntries) return null;
+    const unsafe = firstUnsafeScopeEntry(cacheDir);
     if (unsafe) {
-      writeJson(reportPath, {
+      const blocked = {
         schema: "tiangong-foundry.shared-context-cache-prune-report.v1",
         generated_at_utc: adapter.nowIso(),
         status: "blocked_unsafe_cache_path",
@@ -39,8 +58,9 @@ export function createSharedContextCachePruner(adapter: SharedContextCachePruneA
         automatic_prune_performed: false,
         findings: [{ code: "unsafe_cache_path", path: adapter.repoRelative(String(unsafe)) }],
         counts: { input_entries: names.length, removed_entries: 0, failed_entries: 0 },
-      });
-      return;
+      };
+      writeJson(reportPath, blocked);
+      return blocked;
     }
     const removed: string[] = [];
     const failed: string[] = [];
@@ -52,7 +72,7 @@ export function createSharedContextCachePruner(adapter: SharedContextCachePruneA
         failed.push(name);
       }
     }
-    writeJson(reportPath, {
+    const report = {
       schema: "tiangong-foundry.shared-context-cache-prune-report.v1",
       generated_at_utc: adapter.nowIso(),
       status: failed.length === 0 ? "completed" : "completed_with_findings",
@@ -66,7 +86,9 @@ export function createSharedContextCachePruner(adapter: SharedContextCachePruneA
       },
       removed_entries: removed,
       failed_entries: failed,
-    });
+    };
+    writeJson(reportPath, report);
+    return report;
   }
 
   return Object.freeze({ prune });

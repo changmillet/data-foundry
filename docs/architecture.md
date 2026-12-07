@@ -23,8 +23,8 @@ checkPaths:
   - docs/foundry-ai-navigation.md
   - docs/foundry-command-surface.md
 lastReviewedAt: 2026-12-07
-lastReviewedCommit: d76ba7ff770d600d252324dba94099a50d32d5cb
-lastReviewedNote: "Foundry #350: aligned @tiangong-lca/cli references to 0.4.6, added strictly read-only reports/_fusion_lib/ and reports/run.sh, hardened storage:check and sibling CLI drift warning, and balanced Windows CI duration-first shard packing; runtime architecture, qualification, authorization and release boundaries remain unchanged."
+lastReviewedCommit: 3643d8b8455569bfe34b3e5b27c039f20af2eba3
+lastReviewedNote: "Foundry #359: hardened path boundary checks and fail-closed unsafe retention/cache pruning, honored dry-run and deduplicated same-run sharded identity-preflight lookups, aligned headless access-token auth mode with receipt proof, deferred shared-context cache pruning to post-batch with atomic bundle writes, eliminated module-level mutable batch runtime state and BAFU-hardcoded reruns, replaced read-only SQL regexes in reports/_fusion_lib/db.py with a lexical scanner, and fixed runStage UTF-8 decoding and spawn-error settlement; runtime architecture, qualification, authorization, and release boundaries remain unchanged."
 ---
 
 # Architecture

@@ -1,10 +1,19 @@
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { createIdentityPreflightRunCommands } from "../../src/commands/identity-preflight-run.ts";
+import { bundleRowTypes } from "../../src/lib/bundle-row-types.ts";
+import { createDecisionTaskUtils } from "../../src/lib/decision-task-utils.ts";
+import { parseScalar } from "../../src/lib/foundry-args.ts";
+import { createFoundryRuntimeUtils } from "../../src/lib/foundry-runtime-utils.ts";
+import { createIdentityPreflightArtifactUtils } from "../../src/lib/identity-preflight-artifacts.ts";
 import { createPostAuthoringFinalizeUtils } from "../../src/lib/post-authoring-finalize-utils.ts";
+import { createTidasRowUtils } from "../../src/lib/tidas-row-utils.ts";
+import { testAuthIdentityReceipt } from "../fixtures/auth-identity-receipt.ts";
 
 type JsonObject = Record<string, unknown>;
 
@@ -283,5 +292,263 @@ test("post-authoring finalize utils consumers target the typed owner", () => {
     const source = fs.readFileSync(path.join(repoRoot, consumer), "utf8");
     assert.match(source, /(?:lib\/|scripts\/lib\/)post-authoring-finalize-utils\.ts/u);
     assert.doesNotMatch(source, /(?:lib\/|scripts\/lib\/)post-authoring-finalize-utils\.mjs/u);
+  }
+});
+
+test("finalize identity preflight skips parallel sharding in dry-run mode", () => {
+  withTempRoot("finalize-preflight-dry-run", (root) => {
+    const rowsFile = path.join(root, "rows.jsonl");
+    const indexFile = path.join(root, "identity-preflight-requests.jsonl");
+    const req1 = path.join(root, "req-1.json");
+    const req2 = path.join(root, "req-2.json");
+    const flow1 = { flowDataSet: { id: "flow-1", version: "00.00.001" } };
+    const flow2 = { flowDataSet: { id: "flow-2", version: "00.00.001" } };
+    writeJsonLines(rowsFile, [flow1, flow2]);
+    fs.writeFileSync(req1, JSON.stringify({ target: flow1 }));
+    fs.writeFileSync(req2, JSON.stringify({ target: flow2 }));
+    writeJsonLines(indexFile, [
+      {
+        dataset_type: "flow",
+        dataset_id: "flow-1",
+        dataset_version: "00.00.001",
+        request_file: req1,
+      },
+      {
+        dataset_type: "flow",
+        dataset_id: "flow-2",
+        dataset_version: "00.00.001",
+        request_file: req2,
+      },
+    ]);
+    const runCalls: JsonObject[] = [];
+    const utils = createPostAuthoringFinalizeUtils({
+      executionEnvironment: { ...process.env, IDENTITY_PREFLIGHT_CONCURRENCY: "4" },
+      asText,
+      booleanOption: (value) => value === true || value === "true" || value === "1",
+      cliWrapperCommands: {
+        runDatasetCurationQueueBuild() {
+          throw new Error("unexpected queue build");
+        },
+      },
+      countRowsFile: (filePath) => readJsonLines(filePath).length,
+      datasetIdentity: (row, type) => {
+        const rootObj = (row[`${type}DataSet`] ?? row) as JsonObject;
+        return { id: asText(rootObj.id), version: asText(rootObj.version) || "00.00.001" };
+      },
+      ensureArray,
+      fileExists: (filePath) => Boolean(filePath && fs.existsSync(filePath)),
+      identityPreflightCommands: {
+        identityPreflightRunIndexPath: () => indexFile,
+        runDatasetIdentityPreflightRequestsBuild: () => {
+          throw new Error("unexpected refresh");
+        },
+        runDatasetIdentityPreflightIndexMerge: () => {
+          throw new Error("unexpected merge");
+        },
+        runDatasetIdentityPreflightRun: (opts) => {
+          runCalls.push(opts);
+          return { status: "planned", files: {} };
+        },
+      },
+      identityReferenceRewriteIndexPath: () => null,
+      normalizedList: () => [],
+      readRowsFile: readJsonLines,
+      referenceShortDescription: () => "",
+      repoRelativeMaybe: (filePath) => filePath,
+      resolveRepoPath: (value) => (value ? path.resolve(root, String(value)) : null),
+      unique: (values) => [...new Set(values)],
+      writeJsonLines,
+    });
+    const outDir = path.join(root, "finalize-out");
+    const stage = utils.runFinalizeIdentityPreflightStage({
+      rowsFile,
+      outDir,
+      options: {
+        runIdentityPreflight: true,
+        type: "flow",
+        identityPreflightDryRun: true,
+        allowStaleIdentityPreflight: true,
+      },
+    });
+    assert.equal(stage.status, "planned");
+    const shards = stage.parallel_shards as JsonObject;
+    assert.equal(shards.sharded, false);
+    assert.equal(shards.skipped_reason, "dry_run");
+    assert.equal(fs.existsSync(path.join(outDir, "identity-preflight-run-parallel")), false);
+    assert.equal(runCalls.length, 1);
+    assert.equal(runCalls[0].dryRun, true);
+  });
+});
+
+test("parallel sharded identity preflight forwards auth options and executes each create_new flow only once", async () => {
+  const caseRoot = path.join(
+    repoRoot,
+    "tmp",
+    `finalize-preflight-shards-${process.pid}-${Date.now()}`,
+  );
+  fs.rmSync(caseRoot, { recursive: true, force: true });
+  try {
+    const projectRef = "qgzvkongdjqiiamzbbts";
+    const userId = "c536ee37-64ab-427b-b7e3-4e2bb4fdffb7";
+    const fakeCli = path.join(caseRoot, "bin", "fake-cli.cjs");
+    const callLog = path.join(caseRoot, "cli-calls.jsonl");
+    const authReceiptFile = path.join(caseRoot, "auth-receipt.json");
+    fs.mkdirSync(path.dirname(fakeCli), { recursive: true });
+    fs.writeFileSync(
+      authReceiptFile,
+      JSON.stringify(testAuthIdentityReceipt({ projectRef, userId })),
+    );
+    fs.writeFileSync(
+      fakeCli,
+      `#!/usr/bin/env node
+const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+const outDir = args[args.indexOf("--out-dir") + 1];
+const input = args[args.indexOf("--input") + 1];
+const req = JSON.parse(fs.readFileSync(input, "utf8"));
+fs.appendFileSync(process.env.FAKE_CALL_LOG, JSON.stringify({ id: req.target.id }) + "\\n");
+fs.mkdirSync(path.join(outDir, "outputs"), { recursive: true });
+const report = {
+  schema_version: 1,
+  status: "passed",
+  decision: "create_new",
+  candidates: [],
+  ok: true,
+};
+const file = path.join(outDir, "outputs", "identity-decision.json");
+fs.writeFileSync(file, JSON.stringify(report, null, 2) + "\\n");
+const future = new Date(Date.now() + 5);
+fs.utimesSync(file, future, future);
+process.stdout.write(JSON.stringify(report) + "\\n");
+`,
+    );
+    fs.chmodSync(fakeCli, 0o755);
+
+    const flowIds = [
+      "11111111-1111-4111-8111-111111111111",
+      "22222222-2222-4222-8222-222222222222",
+      "33333333-3333-4333-8333-333333333333",
+      "44444444-4444-4444-8444-444444444444",
+    ];
+    const rowsFile = path.join(caseRoot, "flows.jsonl");
+    const indexFile = path.join(caseRoot, "identity-preflight-requests.jsonl");
+    const rows: JsonObject[] = [];
+    const indexRows: JsonObject[] = [];
+    for (const id of flowIds) {
+      const target = {
+        flowDataSet: {
+          flowInformation: { dataSetInformation: { "common:UUID": id } },
+          administrativeInformation: {
+            publicationAndOwnership: { "common:dataSetVersion": "00.00.001" },
+          },
+        },
+        id,
+      };
+      rows.push(target);
+      const reqFile = path.join(caseRoot, "requests", `${id}.json`);
+      const outDir = path.join(caseRoot, "search", id);
+      const reqText = `${JSON.stringify({ schema_version: 1, target }, null, 2)}\n`;
+      fs.mkdirSync(path.dirname(reqFile), { recursive: true });
+      fs.writeFileSync(reqFile, reqText);
+      indexRows.push({
+        dataset_type: "flow",
+        dataset_id: id,
+        dataset_version: "00.00.001",
+        target_sha256: createHash("sha256").update(JSON.stringify(target)).digest("hex"),
+        request_bytes_sha256: createHash("sha256").update(reqText).digest("hex"),
+        request_file: path.relative(repoRoot, reqFile),
+        output_dir: path.relative(repoRoot, outDir),
+        expected_report_file: path.relative(
+          repoRoot,
+          path.join(outDir, "outputs", "identity-decision.json"),
+        ),
+      });
+    }
+    writeJsonLines(rowsFile, rows);
+    writeJsonLines(indexFile, indexRows);
+
+    const prevCliBin = process.env.TIANGONG_LCA_CLI_BIN;
+    process.env.TIANGONG_LCA_CLI_BIN = fakeCli;
+    try {
+      const shardEnv: NodeJS.ProcessEnv = {
+        ...process.env,
+        IDENTITY_PREFLIGHT_CONCURRENCY: "2",
+        TIANGONG_LCA_CLI_BIN: fakeCli,
+        FOUNDRY_VERIFIED_PROJECT_REF: projectRef,
+        FOUNDRY_VERIFIED_USER_ID: userId,
+        FAKE_CALL_LOG: callLog,
+      };
+      const runtime = createFoundryRuntimeUtils({ parseScalar, repoRoot });
+      const tidasRows = createTidasRowUtils({ ...runtime, bundleRowTypes });
+      const base = {
+        ...runtime,
+        ...tidasRows,
+        repoRoot,
+        bundleRowTypes,
+        executionEnvironment: shardEnv,
+      };
+      const decisionTasks = createDecisionTaskUtils(base);
+      const identityPreflightArtifacts = createIdentityPreflightArtifactUtils({
+        ...base,
+        ...decisionTasks,
+        collectSourceTracePayloads: () => [],
+        flowNameParts: () => ({}),
+        processAuthoringContextFromTrace: () => ({}),
+        processSourceClassificationSummary: () => ({}),
+        sourceTraceLocationCode: () => null,
+      });
+      const identityPreflightCommands = createIdentityPreflightRunCommands({
+        ...base,
+        ...decisionTasks,
+        ...identityPreflightArtifacts,
+      });
+      const utils = createPostAuthoringFinalizeUtils({
+        ...base,
+        cliWrapperCommands: {
+          runDatasetCurationQueueBuild() {
+            throw new Error("unexpected queue build");
+          },
+        },
+        identityPreflightCommands,
+        identityReferenceRewriteIndexPath: () => null,
+        referenceShortDescription: () => "",
+      });
+      const finalizeOut = path.join(caseRoot, "finalize");
+      const preflightStage = utils.runFinalizeIdentityPreflightStage({
+        rowsFile,
+        outDir: finalizeOut,
+        options: {
+          type: "flow",
+          runIdentityPreflight: true,
+          allowStaleIdentityPreflight: true,
+          identityPreflightIndex: path.relative(repoRoot, indexFile),
+          authReceipt: path.relative(repoRoot, authReceiptFile),
+          expectedProjectRef: projectRef,
+          expectedUserId: userId,
+        },
+      });
+      assert.equal(preflightStage.status, "completed", JSON.stringify(preflightStage));
+      const shardInfo = preflightStage.parallel_shards as JsonObject;
+      assert.equal(shardInfo.sharded, true);
+      assert.equal(shardInfo.shards, 2);
+      assert.equal(shardInfo.completed_manifests, 4);
+      const reportCounts = ((preflightStage.report as JsonObject).counts ?? {}) as JsonObject;
+      assert.equal(reportCounts.skipped_bound_execution, 4);
+      assert.equal(reportCounts.completed, 0);
+      const calls = readJsonLines(callLog)
+        .map((row) => String(row.id))
+        .sort();
+      assert.deepEqual(
+        calls,
+        flowIds,
+        "each create_new flow must be searched exactly once across shards and parent run",
+      );
+    } finally {
+      if (prevCliBin === undefined) delete process.env.TIANGONG_LCA_CLI_BIN;
+      else process.env.TIANGONG_LCA_CLI_BIN = prevCliBin;
+    }
+  } finally {
+    fs.rmSync(caseRoot, { recursive: true, force: true });
   }
 });

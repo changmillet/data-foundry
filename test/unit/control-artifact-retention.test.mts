@@ -5,7 +5,13 @@ import path from "node:path";
 import test from "node:test";
 
 import { createControlArtifactStore } from "../../src/lib/batch-orchestration/control-artifact-store.ts";
+import { projectScopeControlReferences } from "../../src/lib/batch-orchestration/control-reference-projection.ts";
 import { createScopeControlRetentionService } from "../../src/lib/batch-orchestration/scope-control-retention.ts";
+import {
+  firstSymlinkOnPath,
+  pathIsInside,
+} from "../../src/lib/batch-orchestration/scope-safe-prune.ts";
+import { createSharedContextCachePruner } from "../../src/lib/batch-orchestration/shared-context-cache-prune.ts";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -211,5 +217,77 @@ test("unrecoverable CAS failure writes a blocker and preserves every scratch byt
     assert.match(currentReport.files.scope_prune_report, /scope-prune-report\.json$/u);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("path boundary guards reject parent directory '..' and unsafe retention/cache paths never write reports", () => {
+  const outer = fs.mkdtempSync(path.join(os.tmpdir(), "foundry-boundary-parent-"));
+  const root = path.join(outer, "repo");
+  fs.mkdirSync(root, { recursive: true });
+  const parentSentinel = path.join(outer, "sibling-keep.txt");
+  fs.writeFileSync(parentSentinel, "keep-me\n");
+  try {
+    // Direct parent directory has path.relative(root, outer) === ".." and must be rejected.
+    assert.equal(pathIsInside(root, outer), false);
+    assert.equal(pathIsInside(root, path.join(root, "..")), false);
+    assert.equal(pathIsInside(root, path.join(root, "..allowed")), true);
+    assert.equal(firstSymlinkOnPath(root, outer), outer);
+
+    const danglingLink = path.join(root, "dangling-link");
+    fs.symlinkSync(path.join(outer, "does-not-exist"), danglingLink);
+    assert.equal(firstSymlinkOnPath(root, danglingLink), danglingLink);
+
+    // Control reference projection treats parent directory '..' as outside scope.
+    const scopeDir = path.join(root, "scopes", "scope-a");
+    fs.mkdirSync(scopeDir, { recursive: true });
+    const projected = projectScopeControlReferences({
+      scopeDir,
+      report: { files: { parent_ref: path.dirname(scopeDir) } },
+      adapter: {
+        repoRelative: (filePath) => path.relative(root, filePath).split(path.sep).join("/"),
+        resolveRepoPath: (value) => (value ? path.resolve(root, String(value)) : null),
+      },
+    });
+    assert.equal(projected.length, 1);
+    assert.equal(projected[0].inside_scope, false);
+    assert.equal(projected[0].reference_kind, "unmanaged");
+
+    // Scope retention rejects parent directory and writes ZERO files into the unsafe directory.
+    const retention = service(root);
+    const parentBlocked = retention.retainAndPrune({
+      scopeDir: outer,
+      storeDir: path.join(root, "store"),
+    });
+    assert.equal(parentBlocked.status, "blocked_unsafe_scope_entry");
+    assert.equal(fs.existsSync(path.join(outer, "scope-prune-report.json")), false);
+    assert.equal(fs.readFileSync(parentSentinel, "utf8"), "keep-me\n");
+
+    // Shared context cache pruner rejects parent directory and symlinked runDir without writing or deleting.
+    const parentCache = path.join(outer, "shared-context-cache");
+    fs.mkdirSync(parentCache, { recursive: true });
+    fs.writeFileSync(path.join(parentCache, "entry.json"), "{}");
+    const pruner = createSharedContextCachePruner({
+      nowIso: () => "2026-08-29T00:00:00.000Z",
+      repoRelative: (filePath) => path.relative(root, filePath).split(path.sep).join("/"),
+      resolveRepoPath: (value) =>
+        value
+          ? path.isAbsolute(String(value))
+            ? String(value)
+            : path.join(root, String(value))
+          : null,
+    });
+    const parentPruneResult = pruner.prune({ runDir: outer, maxEntries: 0 });
+    assert.equal(parentPruneResult?.status, "blocked_unsafe_cache_path");
+    assert.equal(fs.existsSync(path.join(outer, "shared-context-cache-prune-report.json")), false);
+    assert.equal(fs.existsSync(path.join(parentCache, "entry.json")), true);
+
+    const linkedRunDir = path.join(root, "linked-run");
+    fs.symlinkSync(outer, linkedRunDir);
+    const linkedPruneResult = pruner.prune({ runDir: linkedRunDir, maxEntries: 0 });
+    assert.equal(linkedPruneResult?.status, "blocked_unsafe_cache_path");
+    assert.equal(fs.existsSync(path.join(outer, "shared-context-cache-prune-report.json")), false);
+    assert.equal(fs.existsSync(path.join(parentCache, "entry.json")), true);
+  } finally {
+    fs.rmSync(outer, { recursive: true, force: true });
   }
 });
