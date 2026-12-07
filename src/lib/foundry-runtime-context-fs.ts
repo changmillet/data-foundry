@@ -9,7 +9,10 @@ import {
   FOUNDRY_MIGRATED_WORKSPACE_FEATURES,
 } from "./foundry-migration-authority.ts";
 import { assertNotFoundrySessionFile } from "./foundry-private-path.ts";
+import { inside } from "./foundry-runtime-cache.ts";
 import type { FoundryInputFact, FoundryWorkspaceAccess } from "./foundry-runtime-context-types.ts";
+
+export { inside };
 
 export const workspaceSchema = "tiangong-foundry.workspace.v1";
 export const hashPattern = /^[0-9a-f]{64}$/u;
@@ -98,14 +101,6 @@ export function migratedMarker(value: Record<string, unknown>): {
       activation_sha256: migration.activation_sha256,
     }),
   };
-}
-
-export function inside(root: string, target: string): boolean {
-  const relative = path.relative(root, target);
-  return (
-    relative === "" ||
-    (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`))
-  );
 }
 
 export function canonicalFuturePath(value: string): string {

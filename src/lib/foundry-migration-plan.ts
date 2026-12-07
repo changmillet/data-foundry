@@ -23,6 +23,7 @@ import {
 } from "./foundry-migration-stage.ts";
 export type { MigrationStageEvidence } from "./foundry-migration-stage.ts";
 import { sha256Json } from "./identity-preflight-proof.ts";
+import { inside } from "./foundry-runtime-cache.ts";
 import { describeFoundryRuntime } from "./foundry-runtime-paths.ts";
 import { assertFoundryPackage } from "./foundry-package-contract.ts";
 import { readFoundryMigrationAuthority } from "./foundry-migration-authority.ts";
@@ -75,14 +76,6 @@ function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))
     fail("migration_document_invalid", "Migration evidence must be a JSON object.");
   return value as Record<string, unknown>;
-}
-
-function inside(root: string, target: string): boolean {
-  const relative = path.relative(root, target);
-  return (
-    !relative ||
-    (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`))
-  );
 }
 
 function runtimeFacts(context: FoundryRuntimeContext): FoundryMigrationTransferPlan["runtime"] {

@@ -90,8 +90,8 @@ checkPaths:
   - src/lib/import-curation/mutation-manifest.ts
   - test/commands/*.test.mts
 lastReviewedAt: 2026-12-07
-lastReviewedCommit: 3643d8b8455569bfe34b3e5b27c039f20af2eba3
-lastReviewedNote: "Foundry #359: reviewed Tier-2 hardening across Foundry-local path boundaries, identity-preflight dry-run/sharding/headless auth, post-batch shared-context cache pruning, per-run batch strategy isolation, read-only reports/_fusion_lib/db.py SQL lexical scanning, and runStage UTF-8/spawn-error handling; workspace project ownership, normal surfaces, and routing boundaries remain unchanged."
+lastReviewedCommit: 221c53d1c63d4e18b6f78eb66f47f7f422828f9a
+lastReviewedNote: "Foundry #361: reviewed Phase-2 reports LLM subprocess env allowlist/timeout hardening and core src/ deduplication onto shared inside(), canonicalDecimal, and native Node 24 zlib.crc32; workspace project ownership, normal surfaces, and routing boundaries remain unchanged."
 ---
 
 # Workspace Project Map

@@ -8,6 +8,7 @@ import {
   type FoundryRuntimeContext,
 } from "./foundry-runtime-context.ts";
 import { sha256Json } from "./identity-preflight-proof.ts";
+import { inside } from "./foundry-runtime-cache.ts";
 import {
   revalidateFoundryMigrationPlan,
   type FoundryMigrationTransferPlan,
@@ -354,8 +355,7 @@ export async function withFoundryMigrationLock<T>(
     context.cacheBase,
     `tiangong-lca/migration-locks/${sha256Json(context.workspaceRoot)}.json`,
   );
-  const relative = path.relative(fs.realpathSync(sourceRoot), lock);
-  if (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`))
+  if (inside(fs.realpathSync(sourceRoot), lock))
     transferFail(
       "migration_cache_invalid",
       "Migration locks must remain outside the source workspace.",

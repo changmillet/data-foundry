@@ -18,10 +18,16 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+_SCRIPT_DIR = Path(__file__).resolve().parent
+_REPORTS_DIR = _SCRIPT_DIR.parent
+for _path in (str(_SCRIPT_DIR), str(_REPORTS_DIR)):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
 import _common  # noqa: E402
+from _fusion_lib.env import build_llm_subprocess_env  # noqa: E402
 
 PROPOSE_RULES = """You are an expert LCA elementary flow curator matching USLCI/FEDEFL elementary flows to public ILCD/EF 3.1 canonical flows.
 For each item in the JSON array below, decide whether ONE candidate from `top_candidates` is an EXACT physical/chemical equivalent, OR output `null` to mint a private USLCI flow.
@@ -66,20 +72,74 @@ def extract_json_array(text: str) -> list[dict[str, Any]]:
     return data
 
 
-def call_codex(prompt: str, out_file: Path) -> str:
-    cmd = ["codex", "exec", "--skip-git-repo-check", "-o", str(out_file), "-"]
-    res = subprocess.run(cmd, input=prompt, text=True, capture_output=True, timeout=240)
-    if res.returncode != 0:
-        raise RuntimeError(f"codex exec failed ({res.returncode}): {res.stderr[:400]}")
-    return out_file.read_text(encoding="utf-8")
+def call_codex(
+    prompt: str,
+    out_file: Path,
+    *,
+    timeout_s: int = 240,
+    max_attempts: int = 3,
+    retry_delay_s: float = 2.5,
+) -> str:
+    cmd = [
+        "codex",
+        "exec",
+        "--skip-git-repo-check",
+        "-s",
+        "read-only",
+        "-o",
+        str(out_file),
+        "-",
+    ]
+    env = build_llm_subprocess_env(provider="codex")
+    last_err: Exception | None = None
+    for attempt in range(1, max_attempts + 1):
+        try:
+            res = subprocess.run(
+                cmd,
+                input=prompt,
+                text=True,
+                capture_output=True,
+                timeout=timeout_s,
+                env=env,
+            )
+            if res.returncode != 0:
+                raise RuntimeError(f"codex exec failed ({res.returncode}): {res.stderr[:400]}")
+            return out_file.read_text(encoding="utf-8")
+        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            last_err = exc
+            if attempt < max_attempts:
+                time.sleep(min(12.0, retry_delay_s * attempt))
+    raise RuntimeError(f"codex exec failed after {max_attempts} attempts: {last_err}") from last_err
 
 
-def call_claude(prompt: str) -> str:
+def call_claude(
+    prompt: str,
+    *,
+    timeout_s: int = 240,
+    max_attempts: int = 3,
+    retry_delay_s: float = 2.5,
+) -> str:
     cmd = ["claude", "-p", "--output-format", "text"]
-    res = subprocess.run(cmd, input=prompt, text=True, capture_output=True, timeout=240)
-    if res.returncode != 0:
-        raise RuntimeError(f"claude -p failed ({res.returncode}): {res.stderr[:400]}")
-    return res.stdout
+    env = build_llm_subprocess_env(provider="claude")
+    last_err: Exception | None = None
+    for attempt in range(1, max_attempts + 1):
+        try:
+            res = subprocess.run(
+                cmd,
+                input=prompt,
+                text=True,
+                capture_output=True,
+                timeout=timeout_s,
+                env=env,
+            )
+            if res.returncode != 0:
+                raise RuntimeError(f"claude -p failed ({res.returncode}): {res.stderr[:400]}")
+            return res.stdout
+        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            last_err = exc
+            if attempt < max_attempts:
+                time.sleep(min(12.0, retry_delay_s * attempt))
+    raise RuntimeError(f"claude -p failed after {max_attempts} attempts: {last_err}") from last_err
 
 
 def main() -> None:

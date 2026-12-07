@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
+import { inside } from "./foundry-runtime-cache.ts";
 import {
   captureFoundryInput,
   createFoundryRuntimeContext,
@@ -238,7 +239,7 @@ export function assertFoundryNoDispatchSuccessor(input: {
     predecessorContext.controlRoot !== context.controlRoot ||
     predecessorContext.workspaceRoot !== context.workspaceRoot ||
     !taskRoot ||
-    path.relative(context.controlRoot, taskRoot).startsWith("..")
+    !inside(context.controlRoot, taskRoot)
   )
     refuse(predecessorTaskId, "the predecessor must live inside this exact workspace");
   let snapshotBefore: string;

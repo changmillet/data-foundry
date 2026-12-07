@@ -64,7 +64,7 @@ def call_deepseek_harness_json(
     timeout_s: int = 240,
     max_attempts: int = 3,
 ) -> dict[str, Any]:
-    env = sanitized_env()
+    env = sanitized_env(provider="deepseek")
     last_err: Exception | None = None
     for attempt in range(1, max_attempts + 1):
         with tempfile.TemporaryDirectory() as td:

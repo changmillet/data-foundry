@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ErrorObject, ValidateFunction } from "ajv";
 import { createAjv2020 } from "../ajv2020-factory.ts";
+import { inside } from "../foundry-runtime-cache.ts";
 
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonObject | JsonValue[];
@@ -264,11 +265,6 @@ export function artifactFacts(
   };
 }
 
-function pathInside(root: string, candidate: string): boolean {
-  const relative = path.relative(root, candidate);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
-}
-
 export function resolveInside(
   repoRoot: string,
   value: unknown,
@@ -278,11 +274,11 @@ export function resolveInside(
   const token = asToken(value);
   if (!token) throw new Error(`${label} is required.`);
   const resolved = path.resolve(repoRoot, token);
-  if (!pathInside(repoRoot, resolved)) throw new Error(`${label} must be inside the repository.`);
+  if (!inside(repoRoot, resolved)) throw new Error(`${label} must be inside the repository.`);
   if (!mustExist) {
     const parent = fs.realpathSync(path.dirname(resolved));
     const realRoot = fs.realpathSync(repoRoot);
-    if (!pathInside(realRoot, parent)) throw new Error(`${label} parent escapes the repository.`);
+    if (!inside(realRoot, parent)) throw new Error(`${label} parent escapes the repository.`);
     return path.join(parent, path.basename(resolved));
   }
   if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
@@ -290,7 +286,7 @@ export function resolveInside(
   }
   const realRoot = fs.realpathSync(repoRoot);
   const realPath = fs.realpathSync(resolved);
-  if (!pathInside(realRoot, realPath) || !fs.statSync(realPath).isFile()) {
+  if (!inside(realRoot, realPath) || !fs.statSync(realPath).isFile()) {
     throw new Error(`${label} must resolve to a regular file inside the repository.`);
   }
   return realPath;

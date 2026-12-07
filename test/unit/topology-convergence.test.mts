@@ -7,6 +7,8 @@ import {
   sha256Json,
   stableJson,
 } from "../../src/commands/topology-convergence.ts";
+import { canonicalDecimal } from "../../src/lib/incremental-change-set/types-and-primitives.ts";
+import { decimalEqual } from "../../src/lib/topology-convergence/exchange-and-overlay.ts";
 import { assert } from "../fixtures/foundry-core.ts";
 
 function exchange(number: string, flow: string) {
@@ -86,6 +88,17 @@ test("canonical hashes ignore object insertion order but retain array order", ()
   assert.equal(stableJson({ b: 2, a: 1 }), stableJson({ a: 1, b: 2 }));
   assert.equal(sha256Json({ values: [1, 2] }), sha256Json({ values: [1, 2] }));
   assert.notEqual(sha256Json({ values: [1, 2] }), sha256Json({ values: [2, 1] }));
+});
+
+test("decimalEqual shares canonicalDecimal normalization across formats and rejects non-finite values", () => {
+  assert.equal(canonicalDecimal("1.500e+2"), "150");
+  assert.equal(canonicalDecimal("-0.00"), "0");
+  assert.equal(canonicalDecimal(Number.NaN), null);
+  assert.equal(canonicalDecimal(Number.POSITIVE_INFINITY), null);
+  assert.equal(decimalEqual("1.500e+2", 150), true);
+  assert.equal(decimalEqual("-0.0", "0.000"), true);
+  assert.equal(decimalEqual("1.5", "1.500001"), false);
+  assert.equal(decimalEqual(Number.NaN, Number.NaN), false);
 });
 
 test("topology composer has no network, database, subprocess, or production dispatch surface", () => {

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { inside } from "./foundry-runtime-cache.ts";
 import {
   captureFoundryInput,
   FoundryContextError,
@@ -356,7 +357,7 @@ export async function verifyFoundryReferences(
       for (const key of ["report", "checks"]) {
         if (typeof files[key] !== "string") invalid("Reference verification output is missing.");
         const file = resolveFoundryOutput(context, files[key]);
-        if (path.relative(path.join(output, "verify"), file).startsWith(".."))
+        if (!inside(path.join(output, "verify"), file))
           invalid("Reference verification output is outside its fresh directory.");
         const fact = captureFoundryInput(file);
         if (key === "report") reportFact = fact;

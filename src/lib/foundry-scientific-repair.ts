@@ -9,6 +9,7 @@ import {
   type FoundryInputFact,
 } from "./foundry-runtime-context.ts";
 import { createFoundryIsolatedChildEnvironment } from "./foundry-runtime-environment.ts";
+import { inside } from "./foundry-runtime-cache.ts";
 import { sha256Json } from "./identity-preflight-proof.ts";
 import { datasetIdentity } from "./import-curation/internal/dataset-payload.ts";
 import { readRows } from "./import-curation/internal/runtime-io.ts";
@@ -54,14 +55,6 @@ function jsonFile(file: string, read: (file: string) => Buffer): Json {
     if (error instanceof FoundryContextError) throw error;
     return fail("Scientific evidence must be readable bounded JSON.");
   }
-}
-
-function inside(root: string, file: string): boolean {
-  const relative = path.relative(root, file);
-  return (
-    relative === "" ||
-    (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`))
-  );
 }
 
 export interface ScientificRepairRuntime {

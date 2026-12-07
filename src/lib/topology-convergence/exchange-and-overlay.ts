@@ -1,4 +1,5 @@
 import type { ValidateFunction } from "ajv";
+import { canonicalDecimal } from "../incremental-change-set/types-and-primitives.ts";
 import {
   asToken,
   assertSchema,
@@ -175,28 +176,6 @@ export function overlayChineseDescription(
     );
   }
   return { reference: output, chinese };
-}
-
-function canonicalDecimal(value: unknown): string | null {
-  if (typeof value !== "string" && typeof value !== "number") return null;
-  const token = String(value).trim();
-  const match = /^([+-]?)(\d+)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/u.exec(token);
-  if (!match) return null;
-  const exponent = Number(match[4] ?? 0);
-  if (!Number.isSafeInteger(exponent)) return null;
-  const digits = `${match[2]}${match[3] ?? ""}`;
-  const point = match[2].length + exponent;
-  const expanded =
-    point <= 0
-      ? `0.${"0".repeat(-point)}${digits}`
-      : point >= digits.length
-        ? `${digits}${"0".repeat(point - digits.length)}`
-        : `${digits.slice(0, point)}.${digits.slice(point)}`;
-  const [wholeRaw, fractionRaw = ""] = expanded.split(".");
-  const whole = wholeRaw.replace(/^0+(?=\d)/u, "") || "0";
-  const fraction = fractionRaw.replace(/0+$/u, "");
-  const magnitude = fraction ? `${whole}.${fraction}` : whole;
-  return magnitude === "0" ? "0" : `${match[1] === "-" ? "-" : ""}${magnitude}`;
 }
 
 export function decimalEqual(left: unknown, right: unknown): boolean {

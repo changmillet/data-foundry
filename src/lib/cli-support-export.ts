@@ -2,6 +2,7 @@ import { spawnSync, type SpawnSyncOptions } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { inside } from "./foundry-runtime-cache.ts";
 import {
   parseFreshIntentBoundAuthReceipt,
   sha256Json,
@@ -61,13 +62,11 @@ function readArtifact(root: string, value: unknown, name: string): string {
   if (typeof value !== "string" || path.resolve(value) !== expected)
     throw new Error("CLI support export artifact path is invalid.");
   const stat = fs.lstatSync(expected);
-  const relative = path.relative(fs.realpathSync(root), fs.realpathSync(expected));
   if (
     !stat.isFile() ||
     stat.isSymbolicLink() ||
     stat.size > (name.endsWith(".jsonl") ? 64 : 1) * 1024 * 1024 ||
-    relative.startsWith("..") ||
-    path.isAbsolute(relative)
+    !inside(fs.realpathSync(root), fs.realpathSync(expected))
   )
     throw new Error("CLI support export artifact is unsafe.");
   return fs.readFileSync(expected, "utf8");

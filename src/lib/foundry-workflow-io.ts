@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { inside } from "./foundry-runtime-cache.ts";
 import {
   FoundryContextError,
   assertFoundryWorkspaceWrite,
@@ -80,13 +81,7 @@ export function assertWorkflowReportArtifact(
 ): string {
   const output = resolveFoundryOutput(context, selectedDir);
   const current = resolveFoundryOutput(context, file);
-  const relative = path.relative(output, current);
-  if (
-    !relative ||
-    relative.startsWith(`..${path.sep}`) ||
-    relative === ".." ||
-    path.isAbsolute(relative)
-  )
+  if (current === output || !inside(output, current))
     throw new FoundryContextError(
       "workflow_report_invalid",
       "The child report locator is outside this call's output directory.",

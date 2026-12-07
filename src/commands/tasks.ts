@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { inside } from "../lib/foundry-runtime-cache.ts";
 
 type JsonRecord = Record<string, unknown>;
 type TaskQueue = "inbox" | "active" | "done";
@@ -117,11 +118,8 @@ export function createTaskCommands({
     if (!token) return null;
     const directPath = resolveRepoPath(token);
     const activeRoot = resolveRepoPath(taskQueues.active)!;
-    if (directPath && fileExists(directPath)) {
-      const relativeToActive = path.relative(activeRoot, directPath);
-      if (!relativeToActive.startsWith("..") && !path.isAbsolute(relativeToActive)) {
-        return directPath;
-      }
+    if (directPath && fileExists(directPath) && inside(activeRoot, directPath)) {
+      return directPath;
     }
     const candidates = listTaskFiles("active")
       .map((file) => {

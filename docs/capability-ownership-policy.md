@@ -21,8 +21,8 @@ checkPaths:
   - src/commands/**
   - src/lib/**
 lastReviewedAt: 2026-12-07
-lastReviewedCommit: 3643d8b8455569bfe34b3e5b27c039f20af2eba3
-lastReviewedNote: "Foundry #359: hardened Foundry-local path boundary checks, fail-closed unsafe retention/cache pruning, finalize/identity-preflight dry-run and headless auth alignment, post-batch shared-context cache pruning, per-run batch strategy isolation, read-only SQL lexical scanning in reports/_fusion_lib/db.py, and runStage UTF-8/spawn-error handling; zero DB write authority, auth ownership, or sibling capability boundaries changed."
+lastReviewedCommit: 221c53d1c63d4e18b6f78eb66f47f7f422828f9a
+lastReviewedNote: "Foundry #361: hardened reports/ external LLM CLI subprocess env allowlists and fetch timeouts, consolidated src/ path containment onto shared inside(), merged duplicated canonicalDecimal, and adopted Node 24 native zlib.crc32; zero DB write authority, auth ownership, or sibling capability boundaries changed."
 ---
 
 # Capability Ownership Policy

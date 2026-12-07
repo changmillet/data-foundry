@@ -20,8 +20,8 @@ checkPaths:
   - specs/module-budgets.json
   - test/**
 lastReviewedAt: 2026-12-07
-lastReviewedCommit: d76ba7ff770d600d252324dba94099a50d32d5cb
-lastReviewedNote: "R4.5: dehydrated historical per-PR/wave changelog narratives into docs/archive/delivery-review-history.md while retaining authoritative test directory layout, naming, commands, permanent ratchets, CI partition contract, and native scientific repair qualification."
+lastReviewedCommit: 221c53d1c63d4e18b6f78eb66f47f7f422828f9a
+lastReviewedNote: "Foundry #361: reviewed added unit tests for shared inside() containment, canonicalDecimal/decimalEqual parity, native zlib.crc32 workbook/fixture verification, and reports/_fusion_lib strict LLM subprocess env allowlists; test layout, naming, ratchets, and CI partitions remain unchanged."
 ---
 
 # Test Layout

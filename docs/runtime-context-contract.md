@@ -46,8 +46,8 @@ related:
   - docs/public-runtime-contract.md
   - docs/package-distribution-contract.md
 lastReviewedAt: 2026-12-07
-lastReviewedCommit: d76ba7ff770d600d252324dba94099a50d32d5cb
-lastReviewedNote: "Foundry #287: reviewed the four eligible development-tool updates and complete unchanged lock graph during formatting; native/source qualification, compiler and public-runtime closure, cache inputs, credential and publishing authority remain unchanged. Foundry #296: reviewed ordinary GitHub Windows shard host observations, source/plan/partition/run binding, null omissions and failed/cancelled/signalled evidence after the original elapsed snapshot. Test qualification, public runtime, task/skill ownership, credentials and publisher authority remain unchanged. Foundry #298: reviewed two exclusive Windows retained-suite partitions, source-bound dual timing inputs, conservative execution classes and dynamic class/file caps. Canonical weights, other platforms, original tests/deadlines, source/plan guards and ordinary qualification/publishing authority remain unchanged; modeled feasibility is not a passing Windows result."
+lastReviewedCommit: 221c53d1c63d4e18b6f78eb66f47f7f422828f9a
+lastReviewedNote: "Foundry #361: reviewed consolidation of path-containment checks onto the canonical inside() helper shared via foundry-runtime-cache.ts and re-exported by foundry-runtime-context-fs.ts; runtime roots, package layout, and input/output confinement boundaries remain unchanged."
 ---
 
 # Runtime context

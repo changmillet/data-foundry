@@ -14,6 +14,7 @@ import {
   parseFoundryRepairValidateReport,
 } from "./foundry-repair-preflight.ts";
 import { proveFoundryRepairRemoteIntegrity } from "./foundry-repair-reference-binding.ts";
+import { inside } from "./foundry-runtime-cache.ts";
 import {
   captureFoundryInput,
   FoundryContextError,
@@ -557,12 +558,12 @@ export async function verifyScientificRepairBeforeDispatch(
       (operation) => {
         const stage = createWorkflowStageDirectory(context, operation, "scientific-precommit");
         for (const file of census.files) {
-          const relative = path.relative(temporary, file);
-          if (relative.startsWith("..") || path.isAbsolute(relative))
+          if (!inside(temporary, file))
             failRepair(
               "repair_census_unproven",
               "Scientific precommit evidence must remain inside its producer directory.",
             );
+          const relative = path.relative(temporary, file);
           operation.writeText(path.join(stage, relative), fs.readFileSync(file));
         }
         const report = {

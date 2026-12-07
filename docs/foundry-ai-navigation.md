@@ -27,8 +27,8 @@ checkPaths:
   - specs/import-profiles.json
   - test/README.md
 lastReviewedAt: 2026-12-07
-lastReviewedCommit: 3643d8b8455569bfe34b3e5b27c039f20af2eba3
-lastReviewedNote: "Foundry #359: reviewed Tier-2 hardening across batch retention/prune path guards, parallel identity preflight dry-run/sharding deduplication, headless access-token receipt alignment, post-batch shared-context-cache pruning and atomic bundle writes, per-instance library batch runtime isolation and strategy-bound rerun commands, single-pass _fusion_lib read-only SQL lexing, and UTF-8/spawn-error-safe runStage handling; navigation owners, module budgets, and runtime boundaries remain unchanged."
+lastReviewedCommit: 221c53d1c63d4e18b6f78eb66f47f7f422828f9a
+lastReviewedNote: "Foundry #361: reviewed Phase-2 reports LLM subprocess env allowlist and fetch timeout hardening alongside core src/ deduplication onto shared inside(), canonicalDecimal, and native Node 24 zlib.crc32 (with identityPatchStage already unified in #360); navigation owners, module budgets, and runtime boundaries remain unchanged."
 ---
 
 # Foundry AI Navigation

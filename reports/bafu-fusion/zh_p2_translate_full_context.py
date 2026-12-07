@@ -38,14 +38,14 @@ import time
 from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-if str(SCRIPT_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPT_DIR))
+REPORTS_DIR = SCRIPT_DIR.parent
+for _path in (str(SCRIPT_DIR), str(REPORTS_DIR)):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
 
 import _db  # noqa: E402
+from _fusion_lib.env import build_llm_subprocess_env  # noqa: E402
 import zh_p2_glossary_and_rules as gr  # noqa: E402
-
-SENSITIVE_ENV_PREFIXES = ("SUPABASE_DB", "PG")
-SENSITIVE_ENV_EXACT = {"DATABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_AUTH_ADMIN_TOKEN"}
 
 ANNUAL_SENTINEL_EN = "9999 missing-data-sentinel/year"
 ANNUAL_SENTINEL_ZH = "9999 缺失数据占位值/年"
@@ -53,12 +53,8 @@ ANNUAL_SENTINEL_ZH = "9999 缺失数据占位值/年"
 DB_LOCK = threading.Lock()
 
 
-def sanitized_env() -> dict[str, str]:
-    return {
-        k: v
-        for k, v in os.environ.items()
-        if k not in SENSITIVE_ENV_EXACT and not any(k.startswith(p) for p in SENSITIVE_ENV_PREFIXES)
-    }
+def sanitized_env(provider: str | tuple[str, ...] | None = ("claude", "codex")) -> dict[str, str]:
+    return build_llm_subprocess_env(provider=provider)
 
 
 def sha1_text(s: str) -> str:
@@ -241,8 +237,7 @@ def call_llm_json(
     timeout_s: int = 240,
 ) -> tuple[dict[str, Any], str]:
     """Call primary LLM with automatic retry and fallback to secondary engine."""
-    env = sanitized_env()
-    attempts: list[tuple[str, list[str], str]] = []
+    attempts: list[tuple[str, str, list[str], str]] = []
     codex_cmd = [
         "codex",
         "exec",
@@ -259,6 +254,7 @@ def call_llm_json(
         attempts = [
             (
                 "claude_sonnet",
+                "claude",
                 [
                     "claude",
                     "-p",
@@ -278,17 +274,17 @@ def call_llm_json(
                 ],
                 prompt,
             ),
-            ("codex_low", codex_cmd, SYSTEM_PROMPT + "\n\n" + prompt),
+            ("codex_low", "codex", codex_cmd, SYSTEM_PROMPT + "\n\n" + prompt),
         ]
     else:
         attempts = [
-            ("codex_low", codex_cmd, SYSTEM_PROMPT + "\n\n" + prompt),
-            ("codex_low", codex_cmd, SYSTEM_PROMPT + "\n\n" + prompt),
-            ("codex_low", codex_cmd, SYSTEM_PROMPT + "\n\n" + prompt),
+            ("codex_low", "codex", codex_cmd, SYSTEM_PROMPT + "\n\n" + prompt),
+            ("codex_low", "codex", codex_cmd, SYSTEM_PROMPT + "\n\n" + prompt),
+            ("codex_low", "codex", codex_cmd, SYSTEM_PROMPT + "\n\n" + prompt),
         ]
 
     last_err: Exception | None = None
-    for idx, (eng_name, cmd, stdin_text) in enumerate(attempts):
+    for idx, (eng_name, provider_name, cmd, stdin_text) in enumerate(attempts):
         try:
             res = subprocess.run(
                 cmd,
@@ -296,7 +292,7 @@ def call_llm_json(
                 text=True,
                 capture_output=True,
                 timeout=timeout_s,
-                env=env,
+                env=sanitized_env(provider=provider_name),
             )
             if res.returncode != 0:
                 err_snip = (res.stderr or res.stdout or "").strip()[:300]

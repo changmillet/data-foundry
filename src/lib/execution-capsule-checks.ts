@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import path from "node:path";
+import { inside } from "./foundry-runtime-cache.ts";
 
 export type JsonRecord = Record<string, unknown>;
 
@@ -185,8 +185,7 @@ function exactJson(left: unknown, right: unknown): boolean {
 }
 
 export function pathIsInside(root: string, candidate: string): boolean {
-  const relative = path.relative(root, candidate);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  return inside(root, candidate);
 }
 
 export function canonicalSemanticBytes(
