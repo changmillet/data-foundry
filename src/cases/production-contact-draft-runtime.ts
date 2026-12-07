@@ -17,6 +17,7 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { parseArgs, parseEnv } from "node:util";
+import { inside } from "../lib/foundry-runtime-context-fs.ts";
 import type { parseFreshIntentBoundAuthReceipt } from "../lib/identity-preflight-proof.ts";
 import { requirePrivateOAuthSessionFile } from "../lib/oauth-session-reference.ts";
 
@@ -294,8 +295,9 @@ export function repositoryRoot(): string {
 }
 
 export function assertGitIgnoredCaseOutDir(root: string, outDir: string): void {
-  const relative = path.relative(root, outDir);
-  if (!relative || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+  const resolvedRoot = path.resolve(root);
+  const resolvedOutDir = path.resolve(outDir);
+  if (resolvedOutDir === resolvedRoot || !inside(resolvedRoot, resolvedOutDir)) {
     return fail(
       "Production case output must be a git-ignored per-run directory inside the repository.",
       "CASE_OUTPUT_NOT_IGNORED",
@@ -586,8 +588,9 @@ export function readCaseEnv(envFile: string, root: string): CaseEnv {
       2,
     );
   }
-  const relative = path.relative(root, envFile);
-  if (relative && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) {
+  const resolvedRoot = path.resolve(root);
+  const resolvedEnvFile = path.resolve(envFile);
+  if (resolvedEnvFile !== resolvedRoot && inside(resolvedRoot, resolvedEnvFile)) {
     const ignored = spawnSync("git", ["check-ignore", "--quiet", "--no-index", "--", envFile], {
       cwd: root,
       env: systemEnv(process.env),

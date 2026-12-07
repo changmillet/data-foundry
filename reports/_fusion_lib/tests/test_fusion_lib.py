@@ -164,8 +164,12 @@ class DbModuleTests(unittest.TestCase):
         self.assertIn("SELECT", db.assert_readonly_sql("SELECT count(*) FROM public.processes;"))
         self.assertIn("WITH", db.assert_readonly_sql("WITH x AS (SELECT 1) SELECT * FROM x"))
         self.assertIn("SHOW", db.assert_readonly_sql("SHOW transaction_read_only"))
-        # Literal strings containing DML words are safe inside SELECT.
+        # Literal strings containing DML words or comment tokens are safe inside SELECT.
         db.assert_readonly_sql("SELECT 'DELETE UPDATE INSERT' AS note")
+        db.assert_readonly_sql("SELECT 'a /* b -- c' AS note FROM public.flows WHERE id = $1")
+        db.assert_readonly_sql("SELECT 'it''s -- still a string' AS note")
+        db.assert_readonly_sql("/* leading comment */ SELECT 1 -- trailing comment")
+        db.assert_readonly_sql("SELECT $$DELETE -- /* safe literal$$ AS note")
 
         for forbidden in (
             "INSERT INTO public.flows VALUES (1)",
@@ -176,6 +180,21 @@ class DbModuleTests(unittest.TestCase):
             "SELECT 1; DELETE FROM public.flows",
             "ALTER TABLE public.flows ADD COLUMN x text",
             "CREATE TABLE tmp_x (id int)",
+            # Comment tokens inside literals must never swallow subsequent mutating SQL.
+            "SELECT '--'; DELETE FROM flows",
+            "SELECT '/*'; DROP TABLE processes; --*/",
+            "SELECT $$--$$; DELETE FROM flows",
+            "SELECT $q$/*$q$; DROP TABLE processes; */",
+            'SELECT "col--"; DELETE FROM flows',
+            "SELECT E'\\'--'; DELETE FROM flows",
+            # Unterminated or nested comments/literals fail closed.
+            "SELECT /* unterminated",
+            "SELECT /* outer /* nested */ still */ 1",
+            "SELECT 1 */",
+            "SELECT 'unterminated",
+            "SELECT $$unterminated",
+            "SELECT E'unterminated\\'",
+            'SELECT "unterminated',
         ):
             with self.assertRaises(db.ReadOnlyViolationError, msg=forbidden):
                 db.assert_readonly_sql(forbidden)

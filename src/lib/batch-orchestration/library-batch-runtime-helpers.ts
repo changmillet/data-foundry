@@ -166,6 +166,20 @@ function appendOption(args: string[], name: string, value: unknown): void {
   args.push(name, String(value));
 }
 
+export function buildFoundryCommand(
+  foundryEntryPath: string,
+  command: string,
+  options: JsonRecord = {},
+): string[] {
+  const args = [process.execPath, foundryEntryPath, command];
+  for (const [key, value] of Object.entries(options)) {
+    const flag = `--${key.replace(/[A-Z]/gu, (letter) => `-${letter.toLowerCase()}`)}`;
+    if (Array.isArray(value)) for (const item of value) appendOption(args, flag, item);
+    else appendOption(args, flag, value);
+  }
+  return args;
+}
+
 export function createLibraryBatchRuntimeHelpers({
   getRuntime,
   repoRoot,
@@ -311,16 +325,7 @@ export function createLibraryBatchRuntimeHelpers({
   }
 
   function foundryCommand(command: string, options: JsonRecord = {}): string[] {
-    const args = [process.execPath, foundryEntryPath, command];
-    for (const [key, value] of Object.entries(options)) {
-      const flag = `--${key.replace(/[A-Z]/gu, (letter) => `-${letter.toLowerCase()}`)}`;
-      if (Array.isArray(value)) {
-        for (const item of value) appendOption(args, flag, item);
-      } else {
-        appendOption(args, flag, value);
-      }
-    }
-    return args;
+    return buildFoundryCommand(foundryEntryPath, command, options);
   }
 
   function stageTimeoutMs(stage: unknown): number {
@@ -337,51 +342,53 @@ export function createLibraryBatchRuntimeHelpers({
     stage,
     command,
     logDir,
+    maxOutputBytes = 64 * 1024 * 1024,
   }: {
     stage: string;
     command: string[];
     logDir: string;
+    maxOutputBytes?: number;
   }): Promise<StageResult> {
     fs.mkdirSync(logDir, { recursive: true });
     const safeStage = stage.replace(/[^A-Za-z0-9_.-]+/gu, "-");
     const stdoutLog = path.join(logDir, `${safeStage}.stdout.log`);
     const stderrLog = path.join(logDir, `${safeStage}.stderr.log`);
     const startedAt = nowIso();
+    const limitBytes = Math.max(1, Math.floor(maxOutputBytes));
+    const capture = (
+      stream: { chunks: Buffer[]; bytes: number; truncated: boolean },
+      chunk: Buffer | string,
+    ): void => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, "utf8");
+      const remaining = limitBytes - stream.bytes;
+      if (remaining <= 0) {
+        stream.truncated = true;
+        return;
+      }
+      const slice = buf.byteLength <= remaining ? buf : buf.subarray(0, remaining);
+      stream.chunks.push(slice);
+      stream.bytes += slice.byteLength;
+      if (buf.byteLength > remaining) stream.truncated = true;
+    };
     return new Promise<StageResult>((resolve) => {
       const timeoutMs = stageTimeoutMs(stage);
       let timedOut = false;
-      let closed = false;
-      const childEnv = { ...process.env };
-      delete childEnv.TIANGONG_LCA_FORCE_REAUTH;
-      const invocation = resolveFoundryStageSpawnCommand(repoRoot, foundryEntryPath, command);
-      const child = spawn(invocation.executable, invocation.args, {
-        cwd: repoRoot,
-        env: childEnv,
-        shell: false,
-      });
-      const timeout = setTimeout(() => {
-        timedOut = true;
-        stderr += `Stage timed out after ${timeoutMs} ms.\n`;
-        child.kill("SIGTERM");
-        setTimeout(() => {
-          if (!closed) child.kill("SIGKILL");
-        }, 10_000).unref();
-      }, timeoutMs);
-      timeout.unref();
-      let stdout = "";
-      let stderr = "";
-      child.stdout.on("data", (chunk) => {
-        stdout += chunk.toString();
-      });
-      child.stderr.on("data", (chunk) => {
-        stderr += chunk.toString();
-      });
-      child.on("error", (error) => {
-        stderr += `${error.stack || error.message || String(error)}\n`;
-      });
-      child.on("close", (code, signal) => {
-        closed = true;
-        clearTimeout(timeout);
+      let settled = false;
+      let killTimer: ReturnType<typeof setTimeout> | null = null;
+      let timeout: ReturnType<typeof setTimeout> | null = null;
+      const out = { chunks: [] as Buffer[], bytes: 0, truncated: false };
+      const err = { chunks: [] as Buffer[], bytes: 0, truncated: false };
+      let extraStderr = "";
+      const finish = (code: number | null, signal: NodeJS.Signals | null): void => {
+        if (settled) return;
+        settled = true;
+        if (timeout) clearTimeout(timeout);
+        if (killTimer) clearTimeout(killTimer);
+        const stdoutText = Buffer.concat(out.chunks).toString("utf8");
+        const stdout = out.truncated
+          ? `${stdoutText}\n[stdout truncated at ${limitBytes} bytes]\n`
+          : stdoutText;
+        const stderr = `${Buffer.concat(err.chunks).toString("utf8")}${err.truncated ? `\n[stderr truncated at ${limitBytes} bytes]\n` : ""}${extraStderr}`;
         fs.writeFileSync(stdoutLog, stdout);
         fs.writeFileSync(stderrLog, stderr);
         resolve({
@@ -395,9 +402,41 @@ export function createLibraryBatchRuntimeHelpers({
           finished_at_utc: nowIso(),
           stdout_log: repoRelative(stdoutLog),
           stderr_log: repoRelative(stderrLog),
-          json: parseJsonStdout(stdout),
+          json: out.truncated ? null : parseJsonStdout(stdoutText),
         });
+      };
+      const childEnv = { ...process.env };
+      delete childEnv.TIANGONG_LCA_FORCE_REAUTH;
+      const invocation = resolveFoundryStageSpawnCommand(repoRoot, foundryEntryPath, command);
+      let child: ReturnType<typeof spawn>;
+      try {
+        child = spawn(invocation.executable, invocation.args, {
+          cwd: repoRoot,
+          env: childEnv,
+          shell: false,
+        });
+      } catch (error) {
+        extraStderr += `${error instanceof Error ? error.stack || error.message : String(error)}\n`;
+        finish(1, null);
+        return;
+      }
+      timeout = setTimeout(() => {
+        timedOut = true;
+        extraStderr += `Stage timed out after ${timeoutMs} ms.\n`;
+        child.kill("SIGTERM");
+        killTimer = setTimeout(() => {
+          if (!settled) child.kill("SIGKILL");
+        }, 10_000);
+        killTimer.unref();
+      }, timeoutMs);
+      timeout.unref();
+      child.stdout?.on("data", (chunk: Buffer | string) => capture(out, chunk));
+      child.stderr?.on("data", (chunk: Buffer | string) => capture(err, chunk));
+      child.on("error", (error) => {
+        extraStderr += `${error.stack || error.message || String(error)}\n`;
+        finish(1, null);
       });
+      child.on("close", (code, signal) => finish(code, signal));
     });
   }
 

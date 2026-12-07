@@ -463,97 +463,145 @@ export function createPostAuthoringFinalizeUtils({
     };
   }
 
-  // Mega-scope speedup (opt-in via IDENTITY_PREFLIGHT_CONCURRENCY): the per-flow identity
-  // preflight remote search is independent per flow and the remote scales with concurrency,
-  // but the in-process run loop is serial — the dominant cost on ~2000-flow mega-scopes. When
-  // enabled, pre-populate the per-flow identity-decision.json artifacts by running N shard
-  // processes of the SAME index over disjoint --offset/--limit slices in parallel; the
-  // subsequent in-process run (onlyPending) then sees those flows as completed and skips their
-  // remote search. Any shard that fails simply leaves its flows pending, so the in-process run
-  // completes them serially — this is a best-effort accelerator that NEVER changes the result.
-  // Default 1 → no sharding → the existing serial path runs unchanged (BAFU byte-identical).
-  // Applies to every profile (BAFU/USLCI/future) whenever the env var is set.
+  // Opt-in parallel pre-pass (IDENTITY_PREFLIGHT_CONCURRENCY > 1, capped at 16) over disjoint
+  // slices of the index; disabled on dry-run. Completed shard manifests are passed in-process so
+  // the subsequent run skips all freshly completed rows without weakening cross-run negative checks.
   function runIdentityPreflightShardsInParallel({
     index,
     outDir,
     options,
+    runOptions,
   }: {
     index: string | null;
     outDir: string;
     options: FinalizeOptions;
-  }): JsonRecord {
-    const concurrency = Math.max(
-      1,
+    runOptions: {
+      onlyPending: boolean;
+      timeoutMs: unknown;
+      maxAttempts: unknown;
+      dryRun: boolean;
+      authReceipt: unknown;
+      expectedProjectRef: unknown;
+      expectedUserId: unknown;
+      authReceiptMaxAgeMs: unknown;
+    };
+  }): { summary: JsonRecord; completedManifestSha256s: Set<string> } {
+    const completedManifestSha256s = new Set<string>();
+    if (runOptions.dryRun) {
+      return {
+        summary: { sharded: false, concurrency: 1, skipped_reason: "dry_run" },
+        completedManifestSha256s,
+      };
+    }
+    const parsedConcurrency =
       Number.parseInt(
         executionEnvironment.IDENTITY_PREFLIGHT_CONCURRENCY ??
           String(options.identityPreflightConcurrency ?? "1"),
         10,
-      ) || 1,
-    );
+      ) || 1;
+    const concurrency = Math.min(16, Math.max(1, parsedConcurrency));
     if (concurrency <= 1 || !index || !fileExists(index)) {
-      return { sharded: false, concurrency: 1 };
+      return { summary: { sharded: false, concurrency: 1 }, completedManifestSha256s };
     }
     const total = countRowsFile(index);
-    if (!total || total <= concurrency) {
-      return { sharded: false, concurrency, total: total ?? 0 };
+    if (!total || total <= 1) {
+      return {
+        summary: { sharded: false, concurrency, total: total ?? 0 },
+        completedManifestSha256s,
+      };
     }
-    const chunk = Math.ceil(total / concurrency);
-    const timeoutMs =
-      options.identityPreflightTimeoutMs ||
-      options.identityPreflightTimeout ||
-      options.timeoutMs ||
-      options.timeout;
-    const maxAttempts =
-      options.identityPreflightMaxAttempts || options.identityPreflightRetryAttempts || 3;
+    const shardCount = Math.min(concurrency, total);
+    const chunk = Math.ceil(total / shardCount);
+    const parallelDir = path.join(outDir, "identity-preflight-run-parallel");
+    fs.rmSync(parallelDir, { recursive: true, force: true });
     const commands: string[][] = [];
-    for (let i = 0; i < concurrency; i += 1) {
+    const shardDirs: string[] = [];
+    const forwardedFlags: Array<[string, string]> = [
+      ["--timeout-ms", asText(runOptions.timeoutMs)],
+      ["--max-attempts", asText(runOptions.maxAttempts)],
+      ["--auth-receipt", asText(runOptions.authReceipt)],
+      ["--expected-project-ref", asText(runOptions.expectedProjectRef)],
+      ["--expected-user-id", asText(runOptions.expectedUserId)],
+      ["--auth-receipt-max-age-ms", asText(runOptions.authReceiptMaxAgeMs)],
+    ];
+    for (let i = 0; i < shardCount; i += 1) {
       const offset = i * chunk;
       if (offset >= total) break;
+      const shardDir = path.join(parallelDir, `shard-${i}`);
+      shardDirs.push(shardDir);
       const args = [
         foundryEntryPath,
         "dataset-identity-preflight-run",
         "--index",
         index,
         "--out-dir",
-        path.join(outDir, "identity-preflight-run-parallel", `shard-${i}`),
+        shardDir,
         "--offset",
         String(offset),
         "--limit",
         String(chunk),
-        "--only-pending",
       ];
-      if (timeoutMs) args.push("--timeout-ms", String(timeoutMs));
-      if (maxAttempts) args.push("--max-attempts", String(maxAttempts));
+      if (runOptions.onlyPending) args.push("--only-pending");
+      for (const [flag, value] of forwardedFlags) if (value) args.push(flag, value);
       const invocation = resolveFoundryStageSpawnCommand(repoRoot, foundryEntryPath, [
         process.execPath,
         ...args,
       ]);
       commands.push([invocation.executable, ...invocation.args]);
     }
-    const listFile = path.join(outDir, "identity-preflight-run-parallel", "shard-commands.json");
-    fs.mkdirSync(path.dirname(listFile), { recursive: true });
+    const listFile = path.join(parallelDir, "shard-commands.json");
+    fs.mkdirSync(parallelDir, { recursive: true });
     fs.writeFileSync(listFile, JSON.stringify(commands));
-    // Spawn all shards concurrently from a one-shot node worker (args passed as arrays, no
-    // shell quoting), wait for every shard, and surface a non-zero exit if any shard failed.
+    const perRowTimeoutMs = Math.max(
+      1_000,
+      Number.parseInt(String(runOptions.timeoutMs ?? "60000"), 10) || 60_000,
+    );
+    const attempts = Math.max(1, Number.parseInt(String(runOptions.maxAttempts), 10) || 3);
+    const shardWorkerTimeoutMs = Math.min(
+      30 * 60_000,
+      Math.max(30_000, chunk * attempts * (perRowTimeoutMs + 5_000) + 30_000),
+    );
     const worker =
       "const fs=require('fs'),cp=require('child_process');" +
-      "const cmds=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));let fail=0;" +
+      "const cmds=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));let fail=0;const kids=[];" +
+      "process.on('SIGTERM',()=>{for(const k of kids){try{k.kill('SIGTERM');}catch{}}process.exit(124);});" +
       "Promise.all(cmds.map(c=>new Promise(r=>{" +
       `const p=cp.spawn(c[0],c.slice(1),{cwd:${JSON.stringify(repoRoot)},env:process.env,stdio:"ignore"});` +
-      "p.on('close',code=>{if(code!==0)fail=1;r();});p.on('error',()=>{fail=1;r();});" +
+      "kids.push(p);p.on('close',code=>{if(code!==0)fail=1;r();});p.on('error',()=>{fail=1;r();});" +
       "}))).then(()=>process.exit(fail));";
     const result = spawnSync(process.execPath, ["-e", worker, listFile], {
       cwd: repoRoot,
       env: executionEnvironment,
       encoding: "utf8",
+      timeout: shardWorkerTimeoutMs,
+      killSignal: "SIGTERM",
     });
+    for (const shardDir of shardDirs) {
+      const shardResultsFile = path.join(shardDir, "identity-preflight-run-results.jsonl");
+      if (!fileExists(shardResultsFile)) continue;
+      for (const row of readRowsFile(shardResultsFile)) {
+        if (row.status !== "completed") continue;
+        const rawManifestPath = asText(row.execution_manifest_file);
+        if (!rawManifestPath) continue;
+        const resolvedManifest = resolveRepoPath(rawManifestPath);
+        const manifestPath = fileExists(resolvedManifest)
+          ? resolvedManifest
+          : path.resolve(repoRoot, rawManifestPath);
+        const manifestSha = asText(readJsonIfExists(manifestPath)?.manifest_sha256);
+        if (manifestSha) completedManifestSha256s.add(manifestSha);
+      }
+    }
     return {
-      sharded: true,
-      concurrency,
-      shards: commands.length,
-      total,
-      chunk,
-      exit_code: typeof result.status === "number" ? result.status : null,
+      summary: {
+        sharded: true,
+        concurrency: shardCount,
+        shards: commands.length,
+        total,
+        chunk,
+        completed_manifests: completedManifestSha256s.size,
+        exit_code: typeof result.status === "number" ? result.status : null,
+      },
+      completedManifestSha256s,
     };
   }
 
@@ -678,28 +726,16 @@ export function createPostAuthoringFinalizeUtils({
     // request, library-resolution bytes, canonical target, and producer provenance in a dedicated
     // seed manifest before onlyPending may skip the live identity search.
     const reuseSeed = preseedResolutionReuseDecisions({ index: indexPath, options });
-    // Best-effort parallel pre-pass (opt-in): populate the REMAINING per-flow decisions concurrently
-    // so the in-process run below skips them via onlyPending. No-op when IDENTITY_PREFLIGHT_CONCURRENCY
-    // is unset/1, so BAFU and any non-opted run are byte-identical to before.
-    const parallelShards = runIdentityPreflightShardsInParallel({
-      index: indexPath,
-      outDir,
-      options,
-    });
-    const report = identityPreflightCommands.runDatasetIdentityPreflightRun({
-      index: indexPath,
-      outDir: path.join(outDir, "identity-preflight-run"),
+    const runOptions = {
       onlyPending: options.onlyPending === undefined ? true : booleanOption(options.onlyPending),
       timeoutMs:
         options.identityPreflightTimeoutMs ||
         options.identityPreflightTimeout ||
         options.timeoutMs ||
         options.timeout,
-      // Transient CLI/remote failures (timeout, missing JSON report) are retriable per
-      // identity-preflight-run; without this a single remote blip blocks the curation gate.
       maxAttempts:
         options.identityPreflightMaxAttempts || options.identityPreflightRetryAttempts || 3,
-      dryRun: options.identityPreflightDryRun || options.dryRunIdentityPreflight,
+      dryRun: booleanOption(options.identityPreflightDryRun || options.dryRunIdentityPreflight),
       authReceipt:
         options.identityPreflightAuthReceipt ||
         options.authReceipt ||
@@ -714,6 +750,21 @@ export function createPostAuthoringFinalizeUtils({
         options.identityPreflightExpectedUserId || options.expectedUserId || options.targetUserId,
       authReceiptMaxAgeMs:
         options.identityPreflightAuthReceiptMaxAgeMs || options.authReceiptMaxAgeMs,
+    };
+    const parallelRun = runIdentityPreflightShardsInParallel({
+      index: indexPath,
+      outDir,
+      options,
+      runOptions,
+    });
+    const parallelShards = parallelRun.summary;
+    const report = identityPreflightCommands.runDatasetIdentityPreflightRun({
+      index: indexPath,
+      outDir: path.join(outDir, "identity-preflight-run"),
+      ...runOptions,
+      ...(parallelRun.completedManifestSha256s.size > 0
+        ? { sameRunCompletedManifestSha256s: parallelRun.completedManifestSha256s }
+        : {}),
     });
     return {
       stage: "identity_preflight_run",

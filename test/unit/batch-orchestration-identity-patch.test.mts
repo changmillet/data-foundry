@@ -17,6 +17,7 @@ import { repoRoot } from "../fixtures/foundry-core.ts";
 
 const ownerRelativePath = "src/commands/bafu-batch-import-run.ts";
 const runtimeRelativePath = "src/lib/batch-orchestration/bafu-batch-command-runtime.ts";
+const wiringRelativePath = "src/lib/batch-orchestration/library-batch-stage-wiring.ts";
 const stageRelativePath = "src/lib/batch-orchestration/identity-patch-stage.ts";
 const baselineOwnerLines = 3148;
 
@@ -207,14 +208,17 @@ function createGateReport(root: string): void {
 test("identity and patch recovery has one typed semantic owner and shrinks the command owner by 430 lines", async () => {
   const ownerPath = path.join(repoRoot, ownerRelativePath);
   const runtimePath = path.join(repoRoot, runtimeRelativePath);
+  const wiringPath = path.join(repoRoot, wiringRelativePath);
   const stagePath = path.join(repoRoot, stageRelativePath);
   assert.equal(fs.existsSync(stagePath), true, stageRelativePath);
 
   const ownerSource = fs.readFileSync(ownerPath, "utf8");
   const runtimeSource = fs.readFileSync(runtimePath, "utf8");
+  const wiringSource = fs.readFileSync(wiringPath, "utf8");
   const stageSource = fs.readFileSync(stagePath, "utf8");
   assert.match(ownerSource, /bafu-batch-command-runtime\.ts/u);
-  assert.match(runtimeSource, /createIdentityPatchStageService/u);
+  assert.match(runtimeSource, /createLibraryBatchStageServices/u);
+  assert.match(wiringSource, /createIdentityPatchStageService/u);
   assert.doesNotMatch(runtimeSource, /async function runIdentityAndPatch\s*\(/u);
   assert.ok(
     physicalLineCount(ownerSource) <= baselineOwnerLines - 430,

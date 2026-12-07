@@ -95,6 +95,10 @@ export function createIdentityPreflightRunCommands(deps: IdentityPreflightRunDep
         )
       : initiallySelectedRows;
     const onlyPending = booleanOption(options.onlyPending);
+    const sameRunCompletedManifestSha256s =
+      options.sameRunCompletedManifestSha256s instanceof Set
+        ? options.sameRunCompletedManifestSha256s
+        : null;
     const dryRun = booleanOption(options.dryRun);
     const maxAttempts =
       positiveIntegerOption(
@@ -140,6 +144,16 @@ export function createIdentityPreflightRunCommands(deps: IdentityPreflightRunDep
       verifiedUserId ||
       optionExpectedUserId ||
       asText(executionEnvironment.FOUNDRY_EXPECTED_USER_ID);
+    const isHeadlessAuthMode = ["access-token", "access_token"].includes(
+      asText(executionEnvironment.TIANGONG_LCA_AUTH_MODE),
+    );
+    const searchEnvironment: NodeJS.ProcessEnv = isHeadlessAuthMode
+      ? {
+          ...executionEnvironment,
+          TIANGONG_LCA_AUTH_MODE: "access-token",
+          TIANGONG_LCA_DISABLE_SESSION_CACHE: "true",
+        }
+      : executionEnvironment;
     let authReceipt: AuthIdentityReceipt | null = null;
     if (!dryRun && selectedRows.length > 0) {
       if (!expectedProjectRef || !expectedUserId) {
@@ -171,12 +185,19 @@ export function createIdentityPreflightRunCommands(deps: IdentityPreflightRunDep
         ];
         const receiptResult = spawnSync(cli.command, receiptArgs, {
           cwd: executionCwd ?? repoRoot,
-          env: {
-            ...executionEnvironment,
-            TIANGONG_LCA_AUTH_MODE: "oauth",
-            TIANGONG_LCA_DISABLE_SESSION_CACHE: "false",
-            TIANGONG_LCA_FORCE_REAUTH: "false",
-          },
+          env: isHeadlessAuthMode
+            ? {
+                ...executionEnvironment,
+                TIANGONG_LCA_AUTH_MODE: "access-token",
+                TIANGONG_LCA_DISABLE_SESSION_CACHE: "true",
+                TIANGONG_LCA_FORCE_REAUTH: "false",
+              }
+            : {
+                ...executionEnvironment,
+                TIANGONG_LCA_AUTH_MODE: "oauth",
+                TIANGONG_LCA_DISABLE_SESSION_CACHE: "false",
+                TIANGONG_LCA_FORCE_REAUTH: "false",
+              },
           encoding: "utf8",
           maxBuffer: 256 * 1024,
           timeout: 30_000,
@@ -202,11 +223,7 @@ export function createIdentityPreflightRunCommands(deps: IdentityPreflightRunDep
         maxAgeMs: positiveIntegerOption(options.authReceiptMaxAgeMs, 300_000) ?? 300_000,
         expectedProjectRef,
         expectedUserId,
-        sessionMode: ["access-token", "access_token"].includes(
-          executionEnvironment.TIANGONG_LCA_AUTH_MODE ?? "",
-        )
-          ? "headless"
-          : "oauth",
+        sessionMode: isHeadlessAuthMode ? "headless" : "oauth",
       });
     }
     const logDir = path.join(outDir, "logs");
@@ -412,7 +429,7 @@ export function createIdentityPreflightRunCommands(deps: IdentityPreflightRunDep
       }
 
       if (
-        onlyPending &&
+        (onlyPending || sameRunCompletedManifestSha256s) &&
         reportFile &&
         fileExists(reportFile) &&
         fileExists(executionManifestFile)
@@ -425,7 +442,14 @@ export function createIdentityPreflightRunCommands(deps: IdentityPreflightRunDep
               .ok
           ) {
             const existingReport = JSON.parse(existingReportText);
-            if (!reusablePositiveIdentityReport(existingReport)) {
+            const sameRunShardCompleted =
+              Boolean(sameRunCompletedManifestSha256s) &&
+              typeof existingManifest.manifest_sha256 === "string" &&
+              sameRunCompletedManifestSha256s!.has(existingManifest.manifest_sha256);
+            if (
+              !sameRunShardCompleted &&
+              (!onlyPending || !reusablePositiveIdentityReport(existingReport))
+            ) {
               throw new Error("negative identity evidence must be searched again");
             }
             resultRows.push({
@@ -500,7 +524,7 @@ export function createIdentityPreflightRunCommands(deps: IdentityPreflightRunDep
         const startedAtMs = Date.now();
         const result = spawnSync(cli.command, spawnArgs, {
           cwd: executionCwd ?? repoRoot,
-          env: executionEnvironment,
+          env: searchEnvironment,
           encoding: "utf8",
           // Mega-scope flows return large preflight payloads on stdout; the 1MB
           // spawnSync default overflows with ENOBUFS. Cap below V8's max string length.

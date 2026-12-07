@@ -33,8 +33,8 @@ checkPaths:
   - prettier.config.ts
   - tsconfig*.json
 lastReviewedAt: 2026-12-07
-lastReviewedCommit: b8964c13d6be8ad14c48423e4f5f3ad893b3da38
-lastReviewedNote: "Foundry #350: added strictly read-only reports/_fusion_lib/ and reports/run.sh launcher, aligned @tiangong-lca/cli to 0.4.6 with non-blocking sibling workspace drift detection, hardened storage:check against git-ignored registry refs, added docs/workspace-retention-policy.md, and replaced hardcoded test owner UUIDs; public runtime, qualification, authorization and release boundaries remain unchanged."
+lastReviewedCommit: 3643d8b8455569bfe34b3e5b27c039f20af2eba3
+lastReviewedNote: "Foundry #359: hardened path boundary checks and fail-closed unsafe retention/cache pruning, honored dry-run and deduplicated same-run sharded identity-preflight lookups, aligned headless access-token auth mode with receipt proof, deferred shared-context cache pruning to post-batch with atomic bundle writes, isolated per-run batch strategy state and rerun commands, replaced read-only SQL regexes in reports/_fusion_lib/db.py with a lexical scanner, and fixed runStage UTF-8 decoding and spawn-error settlement; ownership, public runtime, qualification, authorization, and release boundaries remain unchanged."
 ---
 
 # AGENTS.md - TianGong LCA Data Foundry

@@ -42,9 +42,7 @@ _FORBIDDEN_WRITE_TOKEN_RE = re.compile(
     re.IGNORECASE,
 )
 _SQL_IDENT_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
-_BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
-_LINE_COMMENT_RE = re.compile(r"--[^\n]*")
-_SINGLE_QUOTED_RE = re.compile(r"'(?:''|[^'])*'")
+_DOLLAR_TAG_RE = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
 
 
 class ReadOnlyViolationError(RuntimeError):
@@ -52,10 +50,113 @@ class ReadOnlyViolationError(RuntimeError):
 
 
 def _strip_sql_comments_and_literals(sql: str) -> str:
-    cleaned = _BLOCK_COMMENT_RE.sub(" ", sql)
-    cleaned = _LINE_COMMENT_RE.sub(" ", cleaned)
-    cleaned = _SINGLE_QUOTED_RE.sub("''", cleaned)
-    return cleaned.strip()
+    """Single-pass left-to-right SQL lexer stripping literals and comments safely."""
+    out: list[str] = []
+    i = 0
+    n = len(sql)
+    while i < n:
+        ch = sql[i]
+        # Postgres escape string literal: E'...' / e'...'
+        if (
+            ch in ("e", "E")
+            and i + 1 < n
+            and sql[i + 1] == "'"
+            and (i == 0 or not (sql[i - 1].isalnum() or sql[i - 1] in ("_", "$")))
+        ):
+            i += 2
+            closed = False
+            while i < n:
+                if sql[i] == "\\":
+                    i += 2
+                elif sql[i] == "'":
+                    if i + 1 < n and sql[i + 1] == "'":
+                        i += 2
+                    else:
+                        i += 1
+                        closed = True
+                        break
+                else:
+                    i += 1
+            if not closed:
+                raise ReadOnlyViolationError("Unterminated escape string literal in SQL.")
+            out.append("''")
+            continue
+
+        # Standard single-quoted string literal: '...'
+        if ch == "'":
+            i += 1
+            closed = False
+            while i < n:
+                if sql[i] == "'":
+                    if i + 1 < n and sql[i + 1] == "'":
+                        i += 2
+                    else:
+                        i += 1
+                        closed = True
+                        break
+                else:
+                    i += 1
+            if not closed:
+                raise ReadOnlyViolationError("Unterminated string literal in SQL.")
+            out.append("''")
+            continue
+
+        # Double-quoted identifier: "..."
+        if ch == '"':
+            i += 1
+            closed = False
+            while i < n:
+                if sql[i] == '"':
+                    if i + 1 < n and sql[i + 1] == '"':
+                        i += 2
+                    else:
+                        i += 1
+                        closed = True
+                        break
+                else:
+                    i += 1
+            if not closed:
+                raise ReadOnlyViolationError("Unterminated quoted identifier in SQL.")
+            out.append('""')
+            continue
+
+        # Dollar-quoted string literal: $$...$$ or $tag$...$tag$
+        if ch == "$":
+            tag_match = _DOLLAR_TAG_RE.match(sql, i)
+            if tag_match:
+                tag = tag_match.group(0)
+                end = sql.find(tag, tag_match.end())
+                if end == -1:
+                    raise ReadOnlyViolationError("Unterminated dollar-quoted string literal in SQL.")
+                i = end + len(tag)
+                out.append("''")
+                continue
+
+        # Line comment: --...\n
+        if ch == "-" and i + 1 < n and sql[i + 1] == "-":
+            newline = sql.find("\n", i + 2)
+            i = n if newline == -1 else newline + 1
+            out.append(" ")
+            continue
+
+        # Block comment: /*...*/ (reject nested or unterminated comments)
+        if ch == "/" and i + 1 < n and sql[i + 1] == "*":
+            end = sql.find("*/", i + 2)
+            if end == -1:
+                raise ReadOnlyViolationError("Unterminated block comment in SQL.")
+            if "/*" in sql[i + 2 : end]:
+                raise ReadOnlyViolationError("Nested block comments are forbidden in read-only SQL.")
+            i = end + 2
+            out.append(" ")
+            continue
+
+        # Reject stray closing block comment delimiter.
+        if ch == "*" and i + 1 < n and sql[i + 1] == "/":
+            raise ReadOnlyViolationError("Unmatched block comment terminator in SQL.")
+
+        out.append(ch)
+        i += 1
+    return "".join(out).strip()
 
 
 def assert_readonly_sql(sql: str) -> str:

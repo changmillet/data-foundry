@@ -90,8 +90,8 @@ checkPaths:
   - src/lib/import-curation/mutation-manifest.ts
   - test/commands/*.test.mts
 lastReviewedAt: 2026-12-07
-lastReviewedCommit: d76ba7ff770d600d252324dba94099a50d32d5cb
-lastReviewedNote: "Foundry #287: reviewed the four eligible development-tool updates and complete unchanged lock graph during formatting; native/source qualification, compiler and public-runtime closure, cache inputs, credential and publishing authority remain unchanged. Foundry #296: reviewed ordinary GitHub Windows shard host observations, source/plan/partition/run binding, null omissions and failed/cancelled/signalled evidence after the original elapsed snapshot. Test qualification, public runtime, task/skill ownership, credentials and publisher authority remain unchanged. Foundry #298: reviewed two exclusive Windows retained-suite partitions, source-bound dual timing inputs, conservative execution classes and dynamic class/file caps. Canonical weights, other platforms, original tests/deadlines, source/plan guards and ordinary qualification/publishing authority remain unchanged; modeled feasibility is not a passing Windows result."
+lastReviewedCommit: 3643d8b8455569bfe34b3e5b27c039f20af2eba3
+lastReviewedNote: "Foundry #359: reviewed Tier-2 hardening across Foundry-local path boundaries, identity-preflight dry-run/sharding/headless auth, post-batch shared-context cache pruning, per-run batch strategy isolation, read-only reports/_fusion_lib/db.py SQL lexical scanning, and runStage UTF-8/spawn-error handling; workspace project ownership, normal surfaces, and routing boundaries remain unchanged."
 ---
 
 # Workspace Project Map

@@ -27,11 +27,9 @@ import { createScopeExecutionExceptionRecorder } from "./scope-execution-excepti
 import { createScopeMutationRecoveryService } from "./scope-mutation-recovery.ts";
 import { runFoundryScopeBatch } from "./foundry-scope-batch-runner.ts";
 import { createBatchScopeExecutionService } from "./scope-execution.ts";
-import { createIdentityPatchStageService } from "./identity-patch-stage.ts";
 import { createBatchScopePreparationService } from "./scope-preparation.ts";
 import { createUniverseCoverageService } from "./universe-coverage.ts";
 import {
-  DEFAULT_BATCH_COMMAND_NAME,
   DEFAULT_COVERAGE_COMMAND_NAME,
   resolveLibraryBatchProfileStrategy,
   type JsonRecord,
@@ -39,6 +37,7 @@ import {
   type LibraryBatchProfileStrategy,
 } from "./library-batch-profile-strategy.ts";
 import {
+  buildFoundryCommand,
   createLibraryBatchRuntimeHelpers,
   createUniverseCoverageRuntimeAdapter,
   resolveLibraryBatchRuntime,
@@ -61,120 +60,42 @@ import { resolveFoundryRuntimePaths } from "../foundry-runtime-paths.ts";
 
 type BafuFamilySignature = ReturnType<typeof bafuFamilySignatureForScope>;
 
-const { entryRepoRelativePath: foundryEntryPath, repoRoot } = resolveFoundryRuntimePaths(
-  import.meta.url,
-);
-const verifiedSupportIdentities = new Set<string>();
+const { entryRepoRelativePath: foundryEntryPath, repoRoot: defaultRepoRoot } =
+  resolveFoundryRuntimePaths(import.meta.url);
 
-let activeBatchRuntime: LibraryBatchRuntime | null = null;
-let activeBatchStrategy: LibraryBatchProfileStrategy = resolveLibraryBatchProfileStrategy({});
-
-function installBatchRuntime(
-  deps: unknown,
-  config: LibraryBatchProfileConfig = {},
-): LibraryBatchRuntime {
-  const resolved = resolveLibraryBatchRuntime(deps);
-  activeBatchRuntime = resolved;
-  activeBatchStrategy = resolveLibraryBatchProfileStrategy(config);
-  return resolved;
+function resolveInstanceRepoRoot(deps: unknown): string {
+  const candidate =
+    deps && typeof deps === "object" ? (deps as { repoRoot?: unknown }).repoRoot : null;
+  return typeof candidate === "string" && candidate.trim()
+    ? path.resolve(candidate)
+    : defaultRepoRoot;
 }
-
-function runtime(): LibraryBatchRuntime {
-  if (!activeBatchRuntime) {
-    throw new Error("createBafuBatchImportRunCommands must install command dependencies.");
-  }
-  return activeBatchRuntime;
-}
-
-const activeProfile = (): string => activeBatchStrategy.profile;
-const activeCommandName = (): string => activeBatchStrategy.commandName;
-const bafuAutofillEnabled = (): boolean => activeBatchStrategy.enableBafuAutofill;
-const familySignaturesEnabled = (): boolean => activeBatchStrategy.enableFamilySignatures;
-const commitFlowSupportInline = (): boolean => activeBatchStrategy.commitFlowSupportInline;
-
-const helpers = createLibraryBatchRuntimeHelpers({
-  getRuntime: runtime,
-  repoRoot,
-  foundryEntryPath,
-});
-
-const {
-  nowIso,
-  resolveRepoPath,
-  repoRelative,
-  fileExists,
-  directoryExists,
-  readJson,
-  readJsonLines,
-  writeJson,
-  writeJsonLines,
-  appendJsonLine,
-  sha256File,
-  asText,
-  booleanOption,
-  integerOption,
-  commandString,
-  findOneFile,
-  requestedProcessIdValues,
-  datasetIdentity,
-  readRows,
-  uniqueExistingPaths,
-  foundryCommand,
-  runArgvStage,
-  defaultSchemaFiles,
-} = helpers;
 
 // Identity preflight result cache entries consumed by carry-forward are produced by
 // src/commands/identity-preflight-run.ts.
-const stageServices = createLibraryBatchStageServices({
-  helpers,
-  repoRoot,
-  foundryEntryPath,
-  getStrategy: () => activeBatchStrategy,
-  verifiedSupportIdentities,
-  assertCommandSpecBindsArtifact: assertFoundryCommandSpecBindsArtifact,
-  assertCommandSpecArtifactsCurrent: (commandSpec) =>
-    assertFoundryCommandSpecArtifactsCurrent(commandSpec, resolveRepoPath),
-});
-
-const {
-  supportIdentityTypes,
-  supportIdentityCache,
-  classificationSchemaRepair,
-  identityDecisionCarryForward,
-  verifiedLedgerProjection,
-  flowResumeLedger,
-  verifiedFlowWrite,
-  authoringTaskFilter,
-  supportIdentityKeysFromHandoffPlan,
-  batchPostWriteHandoff,
-  scopeRecoveryEvidence,
-  batchFinalizeStage,
-  batchScopeFinalizeCommit,
-  scopeScratchPolicy,
-} = stageServices;
-
-const identityPatchStage = createIdentityPatchStageService({
-  processExecPath: process.execPath,
-  foundryEntryPath,
-  activeProfile,
-  bafuAutofillEnabled,
-  resolveRepoPath,
-  repoRelative,
-  fileExists,
-  foundryCommand,
-  runArgvStage,
-  statusIs: scopeRecoveryEvidence.statusIs,
-  firstBlocker: scopeRecoveryEvidence.firstBlocker,
-  reportFile: scopeRecoveryEvidence.reportFile,
-  mergeCompletedReusableIdentityDecisions:
-    identityDecisionCarryForward.mergeCompletedReusableIdentityDecisions,
-  identityUnresolvedReferenceBlocker: scopeRecoveryEvidence.identityUnresolvedReferenceBlocker,
-  filterAuthoringTaskManifestToRows: authoringTaskFilter.filterAuthoringTaskManifestToRows,
-  writeJsonLines,
-});
-
-export const { filterAuthoringTaskManifestToRows } = authoringTaskFilter;
+function createBatchRuntimeWiring(
+  resolvedDeps: LibraryBatchRuntime,
+  getStrategy: () => LibraryBatchProfileStrategy,
+  instanceRepoRoot: string,
+) {
+  const verifiedSupportIdentities = new Set<string>();
+  const helpers = createLibraryBatchRuntimeHelpers({
+    getRuntime: () => resolvedDeps,
+    repoRoot: instanceRepoRoot,
+    foundryEntryPath,
+  });
+  const stageServices = createLibraryBatchStageServices({
+    helpers,
+    repoRoot: instanceRepoRoot,
+    foundryEntryPath,
+    getStrategy,
+    verifiedSupportIdentities,
+    assertCommandSpecBindsArtifact: assertFoundryCommandSpecBindsArtifact,
+    assertCommandSpecArtifactsCurrent: (commandSpec) =>
+      assertFoundryCommandSpecArtifactsCurrent(commandSpec, helpers.resolveRepoPath),
+  });
+  return { verifiedSupportIdentities, helpers, stageServices };
+}
 
 export function createLibraryBatchImportRunCommands(
   deps: unknown,
@@ -183,104 +104,14 @@ export function createLibraryBatchImportRunCommands(
   runDatasetBafuBatchImportRun: (options?: JsonRecord) => Promise<JsonRecord>;
   runDatasetBafuUniverseCoverageReport: (options?: JsonRecord) => JsonRecord;
 } {
-  const resolvedDeps = installBatchRuntime(deps, config);
-  const recordScopeExecutionException = createScopeExecutionExceptionRecorder({
-    processExecPath: process.execPath,
-    foundryEntryPath,
-    commandName: activeCommandName,
-    nowIso,
-    asText,
-    repoRelative,
-    commandString,
-    familyPlanFields: (signature) =>
-      bafuFamilyPlanFields(signature as BafuFamilySignature | null | undefined),
-    blockRow: verifiedLedgerProjection.blockRow,
-    appendJsonLine,
-  });
+  const resolvedDeps = resolveLibraryBatchRuntime(deps);
+  const strategy = resolveLibraryBatchProfileStrategy(config);
+  const instanceRepoRoot = resolveInstanceRepoRoot(deps);
   const universeCoverage = createUniverseCoverageService(
     createUniverseCoverageRuntimeAdapter(resolvedDeps),
   );
   const { ledgerFiles, resolveLedgerSourceDirs, summarizeLedgerSources, sumLedgerSourceRows } =
     universeCoverage;
-  const scopePreparation = createBatchScopePreparationService({
-    io: {
-      processExecPath: process.execPath,
-      foundryEntryPath,
-      joinPath: (...parts) => path.join(...parts),
-      repoRelative,
-      resolveRepoPath,
-      fileExists,
-      fileBytes: (filePath) => fs.statSync(filePath).size,
-      sha256File,
-      readJsonLines,
-    },
-    operations: {
-      runArgvStage,
-      foundryCommand,
-      activeProfile,
-      libraryContact: () => activeBatchStrategy.libraryContact,
-      firstBlocker: scopeRecoveryEvidence.firstBlocker,
-      repairClassificationDecisionCodes: classificationSchemaRepair.repair,
-      defaultContext: batchScopeFinalizeCommit.defaultContext,
-      reportFile: scopeRecoveryEvidence.reportFile,
-      outputRowsByStem: scopeRecoveryEvidence.outputRowsByStem,
-      findOneFile,
-    },
-  });
-  const scopeExecution = createBatchScopeExecutionService({
-    io: {
-      processExecPath: process.execPath,
-      foundryEntryPath,
-      rerunCommandName: DEFAULT_BATCH_COMMAND_NAME,
-      joinPath: (...parts) => path.join(...parts),
-      ensureDirectory: (directory) => fs.mkdirSync(directory, { recursive: true }),
-      nowIso,
-      asText,
-      integerOption,
-      booleanOption,
-      repoRelative,
-      resolveRepoPath,
-      fileExists,
-      readJsonLines,
-      readRows,
-      writeJson,
-      writeJsonLines,
-      appendJsonLine,
-    },
-    operations: {
-      prepareScope: scopePreparation.prepareScope,
-      requestedProcessIdValues,
-      familyPlanFields: (signature) => bafuFamilyPlanFields(signature as BafuFamilySignature),
-      compactFamilySignature: (signature, relativePath) =>
-        compactBafuFamilySignature(signature as BafuFamilySignature, relativePath),
-      commandString,
-      blockRow: verifiedLedgerProjection.blockRow,
-      categoryForBlocker: scopeRecoveryEvidence.categoryForBlocker,
-      retryableStageFailure: batchFinalizeStage.retryableStageFailure,
-      firstBlocker: scopeRecoveryEvidence.firstBlocker,
-      datasetIdentity,
-      datasetIdentityKey: verifiedLedgerProjection.datasetIdentityKey,
-      flowRowsPendingVerification: flowResumeLedger.partitionRows,
-      recordVerifiedFlowRows: verifiedFlowWrite.record,
-      writeScopeCarriedForwardVerifiedFlowRows:
-        verifiedLedgerProjection.writeScopeCarriedForwardVerifiedFlowRows,
-      existingIdentityApplyReportsWithReferenceRewrites:
-        scopeRecoveryEvidence.existingIdentityApplyReportsWithReferenceRewrites,
-      uniqueExistingPaths,
-      buildFinalizeArgs: batchFinalizeStage.buildFinalizeArgs,
-      runFinalizeStage: batchFinalizeStage.runFinalizeStage,
-      defaultContext: batchScopeFinalizeCommit.defaultContext,
-      commitFlowSupportInline,
-      maybeCommitSupportThenRerunFinalize:
-        batchScopeFinalizeCommit.maybeCommitSupportThenRerunFinalize,
-      runIdentityAndPatch: identityPatchStage.runIdentityAndPatch,
-      preFinalizeRecoveryBlocker: scopeRecoveryEvidence.preFinalizeRecoveryBlocker,
-      finalizeAndCommitDataset: batchScopeFinalizeCommit.finalizeAndCommit,
-      okDatasetRow: verifiedLedgerProjection.okDatasetRow,
-      executeHandoff: batchPostWriteHandoff.execute,
-      trimVerifiedScopeScratch: scopeScratchPolicy.trimVerifiedScopeScratch,
-    },
-  });
 
   function runDatasetBafuUniverseCoverageReport(options: JsonRecord = {}): JsonRecord {
     if (options.help) return buildUniverseCoverageHelpPayload(DEFAULT_COVERAGE_COMMAND_NAME);
@@ -291,13 +122,149 @@ export function createLibraryBatchImportRunCommands(
   }
 
   async function runDatasetBafuBatchImportRun(options: JsonRecord = {}): Promise<JsonRecord> {
-    installBatchRuntime(deps, config);
-    if (options.help || options.h) return buildBatchHelpPayload(activeCommandName());
+    if (options.help || options.h) return buildBatchHelpPayload(strategy.commandName);
+
+    const { verifiedSupportIdentities, helpers, stageServices } = createBatchRuntimeWiring(
+      resolvedDeps,
+      () => strategy,
+      instanceRepoRoot,
+    );
+    const {
+      nowIso,
+      resolveRepoPath,
+      repoRelative,
+      directoryExists,
+      fileExists,
+      readJson,
+      readJsonLines,
+      writeJson,
+      writeJsonLines,
+      appendJsonLine,
+      sha256File,
+      asText,
+      booleanOption,
+      integerOption,
+      commandString,
+      findOneFile,
+      requestedProcessIdValues,
+      datasetIdentity,
+      readRows,
+      uniqueExistingPaths,
+      foundryCommand,
+      runArgvStage,
+      defaultSchemaFiles,
+    } = helpers;
+    const {
+      supportIdentityCache,
+      classificationSchemaRepair,
+      identityDecisionCarryForward,
+      verifiedLedgerProjection,
+      flowResumeLedger,
+      verifiedFlowWrite,
+      batchPostWriteHandoff,
+      scopeRecoveryEvidence,
+      batchFinalizeStage,
+      identityPatchStage,
+      batchScopeFinalizeCommit,
+      scopeScratchPolicy,
+    } = stageServices;
+    const recordScopeExecutionException = createScopeExecutionExceptionRecorder({
+      processExecPath: process.execPath,
+      foundryEntryPath,
+      commandName: () => strategy.commandName,
+      nowIso,
+      asText,
+      repoRelative,
+      commandString,
+      familyPlanFields: (signature) =>
+        bafuFamilyPlanFields(signature as BafuFamilySignature | null | undefined),
+      blockRow: verifiedLedgerProjection.blockRow,
+      appendJsonLine,
+    });
+    const scopePreparation = createBatchScopePreparationService({
+      io: {
+        processExecPath: process.execPath,
+        foundryEntryPath,
+        joinPath: (...parts) => path.join(...parts),
+        repoRelative,
+        resolveRepoPath,
+        fileExists,
+        fileBytes: (filePath) => fs.statSync(filePath).size,
+        sha256File,
+        readJsonLines,
+      },
+      operations: {
+        runArgvStage,
+        foundryCommand,
+        activeProfile: () => strategy.profile,
+        libraryContact: () => strategy.libraryContact,
+        firstBlocker: scopeRecoveryEvidence.firstBlocker,
+        repairClassificationDecisionCodes: classificationSchemaRepair.repair,
+        defaultContext: batchScopeFinalizeCommit.defaultContext,
+        reportFile: scopeRecoveryEvidence.reportFile,
+        outputRowsByStem: scopeRecoveryEvidence.outputRowsByStem,
+        findOneFile,
+      },
+    });
+    const scopeExecution = createBatchScopeExecutionService({
+      io: {
+        processExecPath: process.execPath,
+        foundryEntryPath,
+        rerunCommandName: strategy.commandName,
+        joinPath: (...parts) => path.join(...parts),
+        ensureDirectory: (directory) => fs.mkdirSync(directory, { recursive: true }),
+        nowIso,
+        asText,
+        integerOption,
+        booleanOption,
+        repoRelative,
+        resolveRepoPath,
+        fileExists,
+        readJsonLines,
+        readRows,
+        writeJson,
+        writeJsonLines,
+        appendJsonLine,
+      },
+      operations: {
+        prepareScope: scopePreparation.prepareScope,
+        requestedProcessIdValues,
+        familyPlanFields: (signature) => bafuFamilyPlanFields(signature as BafuFamilySignature),
+        compactFamilySignature: (signature, relativePath) =>
+          compactBafuFamilySignature(signature as BafuFamilySignature, relativePath),
+        commandString,
+        blockRow: verifiedLedgerProjection.blockRow,
+        categoryForBlocker: scopeRecoveryEvidence.categoryForBlocker,
+        retryableStageFailure: batchFinalizeStage.retryableStageFailure,
+        firstBlocker: scopeRecoveryEvidence.firstBlocker,
+        datasetIdentity,
+        datasetIdentityKey: verifiedLedgerProjection.datasetIdentityKey,
+        flowRowsPendingVerification: flowResumeLedger.partitionRows,
+        recordVerifiedFlowRows: verifiedFlowWrite.record,
+        writeScopeCarriedForwardVerifiedFlowRows:
+          verifiedLedgerProjection.writeScopeCarriedForwardVerifiedFlowRows,
+        existingIdentityApplyReportsWithReferenceRewrites:
+          scopeRecoveryEvidence.existingIdentityApplyReportsWithReferenceRewrites,
+        uniqueExistingPaths,
+        buildFinalizeArgs: batchFinalizeStage.buildFinalizeArgs,
+        runFinalizeStage: batchFinalizeStage.runFinalizeStage,
+        defaultContext: batchScopeFinalizeCommit.defaultContext,
+        commitFlowSupportInline: () => strategy.commitFlowSupportInline,
+        maybeCommitSupportThenRerunFinalize:
+          batchScopeFinalizeCommit.maybeCommitSupportThenRerunFinalize,
+        runIdentityAndPatch: identityPatchStage.runIdentityAndPatch,
+        preFinalizeRecoveryBlocker: scopeRecoveryEvidence.preFinalizeRecoveryBlocker,
+        finalizeAndCommitDataset: batchScopeFinalizeCommit.finalizeAndCommit,
+        okDatasetRow: verifiedLedgerProjection.okDatasetRow,
+        executeHandoff: batchPostWriteHandoff.execute,
+        trimVerifiedScopeScratch: scopeScratchPolicy.trimVerifiedScopeScratch,
+      },
+    });
 
     const runConfig = resolveBatchRunConfig({
       options,
-      repoRoot,
-      strategy: activeBatchStrategy,
+      repoRoot: instanceRepoRoot,
+      strategy,
       helpers,
       loadResolutionRewritesByProcess: identityDecisionCarryForward.loadResolutionRewritesByProcess,
     });
@@ -351,7 +318,7 @@ export function createLibraryBatchImportRunCommands(
       allScopes,
       runConfig,
       schemas,
-      strategy: activeBatchStrategy,
+      strategy,
       defaultContext: batchScopeFinalizeCommit.defaultContext,
       helpers,
     });
@@ -373,7 +340,7 @@ export function createLibraryBatchImportRunCommands(
       cacheFile: paths.supportIdentityCache,
       sourceLedgerDirs: ledgerSourceDirs,
     });
-    const familySignatureIndex: BafuFamilySignatureIndexLike = familySignaturesEnabled()
+    const familySignatureIndex: BafuFamilySignatureIndexLike = strategy.enableFamilySignatures
       ? buildBafuFamilySignatureIndex({
           scopes: allScopes,
           processBundlesDir,
@@ -407,7 +374,7 @@ export function createLibraryBatchImportRunCommands(
     writeFamilySignaturesReport({
       paths,
       nowIso,
-      activeCommandName: activeCommandName(),
+      activeCommandName: strategy.commandName,
       scopeFile,
       processBundlesDir,
       processFilesDir,
@@ -418,7 +385,7 @@ export function createLibraryBatchImportRunCommands(
     });
     const manifest = buildBatchRunManifest({
       nowIso,
-      activeCommandName: activeCommandName(),
+      activeCommandName: strategy.commandName,
       preflightOnly,
       targetUserId,
       stateCode,
@@ -467,7 +434,7 @@ export function createLibraryBatchImportRunCommands(
         paths,
         manifest,
         nowIso,
-        activeCommandName: activeCommandName(),
+        activeCommandName: strategy.commandName,
         parallel,
         targetUserId,
         supportIdentityCache: supportCacheSummary,
@@ -510,8 +477,8 @@ export function createLibraryBatchImportRunCommands(
       outDirIdentity: repoRelative(outDir),
       scopeFileIdentity: repoRelative(scopeFile),
       pauseFileIdentity: repoRelative(pauseFile),
-      command: activeCommandName(),
-      profile: activeProfile(),
+      command: strategy.commandName,
+      profile: strategy.profile,
       targetUserId,
       stateCode,
       selectionOrder,
@@ -555,7 +522,7 @@ export function createLibraryBatchImportRunCommands(
           ...bafuFamilyPlanFields(familySignature),
         };
       },
-      afterScope: () => scopeScratchPolicy.enforceSharedContextCacheCap(paths.runDir, options),
+      afterBatch: () => scopeScratchPolicy.enforceSharedContextCacheCap(paths.runDir, options),
       pauseRequested: () => Boolean(pauseFile && fileExists(pauseFile)),
       resumeItems: attemptLedger.loadResumeItems(new Set(scopes.map(scopeKey))),
       onEvent: attemptLedger.record,
@@ -572,7 +539,7 @@ export function createLibraryBatchImportRunCommands(
       paths,
       manifest,
       nowIso,
-      activeCommandName: activeCommandName(),
+      activeCommandName: strategy.commandName,
       status: verifiedLedgerProjection.batchRunStatus(results, {
         paused: pauseObserved,
         stoppedAfterBlocked,
@@ -608,29 +575,49 @@ export function createLibraryBatchImportRunCommands(
 
 export const createBafuBatchImportRunCommands = createLibraryBatchImportRunCommands;
 
-export const bafuBatchImportRunTestHooks = {
-  commitFailuresAllAlreadyExist: batchPostWriteHandoff.commitFailuresAllAlreadyExist,
-  enforceSharedContextCacheCap: scopeScratchPolicy.enforceSharedContextCacheCap,
-  flowPayloadSha256: flowResumeLedger.payloadSha256,
-  flowRowsPendingVerification: flowResumeLedger.partitionRows,
-  foundryCommand,
-  identityUnresolvedReferenceBlocker: scopeRecoveryEvidence.identityUnresolvedReferenceBlocker,
-  invalidateIdentityPreflightResultCacheEntry:
-    identityDecisionCarryForward.invalidateIdentityPreflightResultCacheEntry,
-  mergeCompletedReusableIdentityDecisions:
-    identityDecisionCarryForward.mergeCompletedReusableIdentityDecisions,
-  postWriteVerifyRetryReason: batchPostWriteHandoff.postWriteVerifyRetryReason,
-  preFinalizeRecoveryBlocker: scopeRecoveryEvidence.preFinalizeRecoveryBlocker,
-  requestedProcessIdValues,
-  retryableStageFailure: batchFinalizeStage.retryableStageFailure,
-  sha256File,
-  splitSupportIdentityKey: supportIdentityCache.splitIdentityKey,
-  supportIdentityKeysFromHandoffPlan,
-  supportIdentityTypes,
-  trimVerifiedScopeScratch: scopeScratchPolicy.trimVerifiedScopeScratch,
-  writeScopeCarriedForwardVerifiedFlowRows:
-    verifiedLedgerProjection.writeScopeCarriedForwardVerifiedFlowRows,
-  setBafuBatchConfigForTest: (config: LibraryBatchProfileConfig): void => {
-    activeBatchStrategy = resolveLibraryBatchProfileStrategy(config);
-  },
-};
+export function createBafuBatchImportRunTestHooks(
+  deps: unknown,
+  config: LibraryBatchProfileConfig = {},
+) {
+  let strategy = resolveLibraryBatchProfileStrategy(config);
+  const { helpers, stageServices } = createBatchRuntimeWiring(
+    resolveLibraryBatchRuntime(deps),
+    () => strategy,
+    resolveInstanceRepoRoot(deps),
+  );
+  return {
+    commitFailuresAllAlreadyExist:
+      stageServices.batchPostWriteHandoff.commitFailuresAllAlreadyExist,
+    enforceSharedContextCacheCap: stageServices.scopeScratchPolicy.enforceSharedContextCacheCap,
+    filterAuthoringTaskManifestToRows:
+      stageServices.authoringTaskFilter.filterAuthoringTaskManifestToRows,
+    flowPayloadSha256: stageServices.flowResumeLedger.payloadSha256,
+    flowRowsPendingVerification: stageServices.flowResumeLedger.partitionRows,
+    foundryCommand: helpers.foundryCommand,
+    identityUnresolvedReferenceBlocker:
+      stageServices.scopeRecoveryEvidence.identityUnresolvedReferenceBlocker,
+    invalidateIdentityPreflightResultCacheEntry:
+      stageServices.identityDecisionCarryForward.invalidateIdentityPreflightResultCacheEntry,
+    mergeCompletedReusableIdentityDecisions:
+      stageServices.identityDecisionCarryForward.mergeCompletedReusableIdentityDecisions,
+    postWriteVerifyRetryReason: stageServices.batchPostWriteHandoff.postWriteVerifyRetryReason,
+    preFinalizeRecoveryBlocker: stageServices.scopeRecoveryEvidence.preFinalizeRecoveryBlocker,
+    requestedProcessIdValues: helpers.requestedProcessIdValues,
+    retryableStageFailure: stageServices.batchFinalizeStage.retryableStageFailure,
+    sha256File: helpers.sha256File,
+    splitSupportIdentityKey: stageServices.supportIdentityCache.splitIdentityKey,
+    supportIdentityKeysFromHandoffPlan: stageServices.supportIdentityKeysFromHandoffPlan,
+    supportIdentityTypes: stageServices.supportIdentityTypes,
+    trimVerifiedScopeScratch: stageServices.scopeScratchPolicy.trimVerifiedScopeScratch,
+    writeScopeCarriedForwardVerifiedFlowRows:
+      stageServices.verifiedLedgerProjection.writeScopeCarriedForwardVerifiedFlowRows,
+    setBafuBatchConfigForTest: (nextConfig: LibraryBatchProfileConfig): void => {
+      strategy = resolveLibraryBatchProfileStrategy(nextConfig);
+    },
+  };
+}
+
+export const bafuBatchImportRunTestHooks = Object.freeze({
+  foundryCommand: (command: string, options: JsonRecord = {}): string[] =>
+    buildFoundryCommand(foundryEntryPath, command, options),
+});

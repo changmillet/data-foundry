@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { inside } from "../foundry-runtime-context-fs.ts";
+
 export const RETAINED_SCOPE_FILES = new Set([
   "import-ledger",
   "scope-control-receipt.json",
@@ -14,20 +16,28 @@ export interface ScopePruneResult {
   failed_entries: string[];
 }
 
+function lstatOrNull(filePath: string): fs.Stats | null {
+  try {
+    return fs.lstatSync(filePath);
+  } catch {
+    return null;
+  }
+}
+
 export function pathIsInside(directory: string, candidate: string): boolean {
-  const relative = path.relative(path.resolve(directory), path.resolve(candidate));
-  return relative === "" || (!relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+  return inside(path.resolve(directory), path.resolve(candidate));
 }
 
 export function firstSymlinkOnPath(root: string, candidate: string): string | null {
   if (!pathIsInside(root, candidate)) return candidate;
   let current = path.resolve(root);
-  if (fs.existsSync(current) && fs.lstatSync(current).isSymbolicLink()) return current;
+  if (lstatOrNull(current)?.isSymbolicLink()) return current;
   const relative = path.relative(current, path.resolve(candidate));
   for (const segment of relative.split(path.sep).filter(Boolean)) {
     current = path.join(current, segment);
-    if (!fs.existsSync(current)) break;
-    if (fs.lstatSync(current).isSymbolicLink()) return current;
+    const stat = lstatOrNull(current);
+    if (!stat) break;
+    if (stat.isSymbolicLink()) return current;
   }
   return null;
 }

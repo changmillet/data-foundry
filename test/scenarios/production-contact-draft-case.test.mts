@@ -11,6 +11,7 @@ import {
   type ProductionContactDraftSpawn,
   type RunProductionContactDraftCaseDeps,
 } from "../../src/cases/production-contact-draft.ts";
+import { assertGitIgnoredCaseOutDir } from "../../src/cases/production-contact-draft-runtime.ts";
 import {
   fs,
   path,
@@ -813,3 +814,14 @@ test(
     }
   },
 );
+
+test("production contact case boundary rejects parent directory '..' as outDir", () => {
+  assert.throws(
+    () => assertGitIgnoredCaseOutDir(repoRoot, path.dirname(repoRoot)),
+    /git-ignored per-run directory/u,
+  );
+  assert.throws(
+    () => assertGitIgnoredCaseOutDir(repoRoot, repoRoot),
+    /git-ignored per-run directory/u,
+  );
+});

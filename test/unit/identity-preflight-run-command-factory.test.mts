@@ -291,3 +291,143 @@ for (const datasetType of ["flow", "process"] as const)
     assert.equal(runtime.resolveRepoPath(retained.report_file), path.resolve(selectedReport));
     assert.deepEqual(workflowObject(result.results[0]).cli_args, retained.cli_args);
   });
+
+for (const authMode of ["access-token", "access_token"] as const)
+  test(`identity-preflight headless ${authMode} mode fetches and verifies headless receipt without forcing OAuth`, (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "foundry-headless-preflight-"));
+    const previousExitCode = process.exitCode;
+    t.after(() => {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+      process.exitCode = previousExitCode;
+      fs.rmSync(root, { recursive: true, force: true });
+    });
+    const runtime = createFoundryRuntimeUtils({ parseScalar, repoRoot: root });
+    const cli = resolveTiangongLcaCliRuntimeCommand({});
+    const id = "11111111-1111-4111-8111-111111111111";
+    const account = { projectRef: "a".repeat(20), userId: id };
+    const sources = createBundleSourceContextUtils({ asText: runtime.asText });
+    const decisions = createDecisionTaskUtils({
+      ...runtime,
+      ensureArray,
+      readJson: (file) => workflowObject(runtime.readJson(file)),
+      readJsonLines: (file) => runtime.readJsonLines(file).map(workflowObject),
+    });
+    const dependencies = {
+      ...runtime,
+      ...createTidasRowUtils({ ...runtime, bundleRowTypes }),
+      ...sources,
+      repoRoot: root,
+      processAuthoringContextFromTrace: (traces: unknown[]) =>
+        sources.processAuthoringContextFromTrace(traces.map(workflowObject)),
+      processSourceClassificationSummary: (traces: unknown[]) =>
+        sources.processSourceClassificationSummary(traces.map(workflowObject)),
+      sourceTraceLocationCode: (traces: unknown[]) =>
+        sources.sourceTraceLocationCode(traces.map(workflowObject)),
+      ensureArray,
+      safeFileToken: decisions.safeFileToken,
+      datasetIdentity: (row: unknown, type: string) => datasetIdentity(row, 0, type),
+      readJson: (file: string) => workflowObject(runtime.readJson(file)),
+      readJsonLines: (file: string) => runtime.readJsonLines(file).map(workflowObject),
+      readRowsFile: (file: string) => runtime.readRowsFile(file).map(workflowObject),
+      repoRelativeMaybe: (value: unknown) =>
+        runtime.repoRelativeMaybe(typeof value === "string" ? value : null),
+      resolveTiangongLcaCliCommand: () => ({
+        ...cli,
+        package_version: cli.package_version ?? undefined,
+      }),
+      resolveTiangongLcaCliCommandPrefix: () => [cli.command, ...cli.args],
+      resolveTiangongLcaCliBin: () => cli.display,
+    };
+    const artifacts = createIdentityPreflightArtifactUtils(dependencies);
+    const owner = createIdentityPreflightRunCommands({
+      ...dependencies,
+      ...artifacts,
+      ensureArray: (value: unknown) => ensureArray(value).map(workflowObject),
+      identityPreflightSourceIndexPaths: (options) =>
+        artifacts.identityPreflightSourceIndexPaths(options).filter((file) => file !== null),
+      writeJsonLines: (file: string, values: readonly unknown[]) =>
+        dependencies.writeJsonLines(file, [...values]),
+      executionEnvironment: {
+        TIANGONG_LCA_AUTH_MODE: authMode,
+        TIANGONG_LCA_ACCESS_TOKEN: "synthetic-headless-token",
+      },
+      executionCwd: root,
+    });
+    const requestFile = path.join(root, "requests", "flow.json");
+    const outputDir = path.join(root, "search", "flow");
+    const reportFile = path.join(outputDir, "outputs", "identity-decision.json");
+    runtime.writeJson(requestFile, { schema_version: 1, target: { id } });
+    const indexFile = path.join(root, "index.jsonl");
+    dependencies.writeJsonLines(indexFile, [
+      {
+        dataset_type: "flow",
+        dataset_id: id,
+        dataset_version: "00.00.001",
+        request_file: requestFile,
+        output_dir: outputDir,
+        expected_report_file: reportFile,
+      },
+    ]);
+    const observedEnvs: Array<{ stage: string; authMode?: string; disableCache?: string }> = [];
+    t.mock.method(
+      childProcess,
+      "spawnSync",
+      (_executable: string, argv: string[], options?: { env?: NodeJS.ProcessEnv }) => {
+        if (argv.includes("identity-receipt")) {
+          observedEnvs.push({
+            stage: "receipt",
+            authMode: options?.env?.TIANGONG_LCA_AUTH_MODE,
+            disableCache: options?.env?.TIANGONG_LCA_DISABLE_SESSION_CACHE,
+          });
+          assert.equal(options?.env?.TIANGONG_LCA_AUTH_MODE, "access-token");
+          assert.equal(options?.env?.TIANGONG_LCA_DISABLE_SESSION_CACHE, "true");
+          const headlessReceipt = testAuthIdentityReceipt({
+            ...account,
+            scopeOverrides: {
+              session: {
+                source: "access_token",
+                cache_mode: "disabled",
+                force_reauth: false,
+                expires_at_utc: null,
+              },
+            },
+          });
+          return { status: 0, signal: null, stdout: JSON.stringify(headlessReceipt), stderr: "" };
+        }
+        observedEnvs.push({
+          stage: "search",
+          authMode: options?.env?.TIANGONG_LCA_AUTH_MODE,
+          disableCache: options?.env?.TIANGONG_LCA_DISABLE_SESSION_CACHE,
+        });
+        const report = {
+          schema_version: 1,
+          kind: "flow",
+          status: "passed",
+          decision: "create_new",
+          ok: true,
+          generated_at_utc: new Date().toISOString(),
+          input_path: path.resolve(argv[argv.indexOf("--input") + 1]),
+          files: { identity_decision: reportFile },
+        };
+        runtime.writeJson(reportFile, report);
+        const reportTime = new Date(Date.now() + 5);
+        fs.utimesSync(reportFile, reportTime, reportTime);
+        return { status: 0, signal: null, stdout: JSON.stringify(report), stderr: "" };
+      },
+    );
+    syncBuiltinESMExports();
+    const result = owner.runDatasetIdentityPreflightRun({
+      index: indexFile,
+      outDir: path.join(root, "run"),
+      expectedProjectRef: account.projectRef,
+      expectedUserId: account.userId,
+      maxAttempts: 1,
+      timeoutMs: 60_000,
+    });
+    assert.equal(result.status, "completed", JSON.stringify(result));
+    assert.deepEqual(observedEnvs, [
+      { stage: "receipt", authMode: "access-token", disableCache: "true" },
+      { stage: "search", authMode: "access-token", disableCache: "true" },
+    ]);
+  });

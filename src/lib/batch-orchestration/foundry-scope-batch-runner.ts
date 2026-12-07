@@ -51,7 +51,8 @@ export interface RunFoundryScopeBatchOptions<
   ) => Promise<TRawResult | null> | TRawResult | null;
   recoverScopeFailure: (scope: TScope, error: unknown) => TRawResult;
   summarizeScope: (scope: TScope, result: TRawResult) => TResult;
-  afterScope: () => void;
+  afterScope?: () => void;
+  afterBatch?: () => void;
   pauseRequested: () => boolean;
   resumeItems?: readonly BatchAttemptedResumeItem[];
   onEvent?: (input: {
@@ -143,12 +144,13 @@ export async function runFoundryScopeBatch<
         return options.summarizeScope(scope, await options.executeScope(scope, inputIndex));
       } finally {
         try {
-          options.afterScope();
+          options.afterScope?.();
         } catch {
           // Foundry declares this callback best-effort; scheduling and ledgers remain authoritative.
         }
       }
     },
+    afterRun: options.afterBatch,
     recoverMutation: async ({ item: scope, item_id: itemId, error, source }) => {
       const recovered = await options.recoverScopeMutation(scope, error, source);
       return recovered
