@@ -356,6 +356,69 @@ def build_provider_mix_and_location(
     return f"{cleaned_old}, provider: {provider_suffix}"
 
 
+def extract_exchange_trace_flags(
+    raw_tidas_doc: Mapping[str, Any],
+) -> dict[str, dict[str, Any]]:
+    """Extract tidas-toolkit C-03/C-06 normalization flags per `@dataSetInternalID` BEFORE stripping `common:other`."""
+    pds = raw_tidas_doc.get("processDataSet") or {}
+    exs = as_list((pds.get("exchanges") or {}).get("exchange"))
+    flags: dict[str, dict[str, Any]] = {}
+    for ex in exs:
+        if not isinstance(ex, Mapping):
+            continue
+        iid = str(ex.get("@dataSetInternalID") or "").strip()
+        if not iid:
+            continue
+        other = ex.get("common:other")
+        if not isinstance(other, Mapping):
+            continue
+        trace = other.get("tidasimport:sourceTrace")
+        if not isinstance(trace, Mapping):
+            continue
+        payload = trace.get("payload")
+        if not isinstance(payload, Mapping):
+            continue
+        meta = payload.get("exchangeMetadata")
+        if not isinstance(meta, Mapping):
+            continue
+        flags[iid] = {
+            "is_avoided_product": bool(meta.get("isAvoidedProduct")),
+            "avoided_product_applied": bool(meta.get("avoidedProductApplied"))
+            or isinstance(meta.get("avoidedProductNormalization"), Mapping),
+            "elementary_direction_normalized": isinstance(meta.get("elementaryDirectionNormalization"), Mapping),
+            "source_is_input": meta.get("sourceIsInput"),
+            "source_amount": meta.get("sourceAmount"),
+        }
+    return flags
+
+
+def _negate_exchange_amounts_inplace(ex: dict[str, Any]) -> None:
+    """Negate meanAmount/resultingAmount and swap-negate minimumAmount/maximumAmount in place."""
+    for field in ("meanAmount", "resultingAmount"):
+        if field in ex and ex[field] is not None:
+            try:
+                val = float(str(ex[field]))
+                ex[field] = fmt_num(-val if val != 0.0 else 0.0)
+            except ValueError:
+                pass
+    min_v = ex.get("minimumAmount")
+    max_v = ex.get("maximumAmount")
+    if min_v is not None or max_v is not None:
+        try:
+            new_min = fmt_num(-float(str(max_v))) if max_v is not None else None
+            new_max = fmt_num(-float(str(min_v))) if min_v is not None else None
+            if new_min is not None:
+                ex["minimumAmount"] = new_min
+            else:
+                ex.pop("minimumAmount", None)
+            if new_max is not None:
+                ex["maximumAmount"] = new_max
+            else:
+                ex.pop("maximumAmount", None)
+        except ValueError:
+            pass
+
+
 def apply_elementary_exchange_rewire(
     ex: dict[str, Any],
     *,
@@ -364,6 +427,8 @@ def apply_elementary_exchange_rewire(
     ef_dec: Mapping[str, Any] | None,
     pub_ef_desc: Mapping[str, Any],
     rewire_stats: Counter[str],
+    sex: Mapping[str, Any] | None = None,
+    elem_dir_normalized: bool = False,
 ) -> bool:
     """Rewire one elementary exchange preserving C-06 normalized direction/sign and enforcing C-10 & C-11(3).
 
@@ -380,23 +445,34 @@ def apply_elementary_exchange_rewire(
     except ValueError:
         cur_amt = 0.0
 
-    # C-11(3): Guard positive `Input` air CO2 uptake (e.g., `e281027f` PLA resin) from mapping onto fossil air
-    # emission `08a91e70-...-923d`; route cleanly to public biogenic resource-from-air uptake `da174fac`.
-    is_input_co2_air_uptake = (
-        ex_dir == "Input"
-        and cur_amt > 0.0
-        and (
-            orig_fid.lower() in PUBLIC_CO2_AIR_FOSSIL_IDS
-            or (
-                "carbon dioxide" in src_name.lower()
-                and (
-                    ("emission" in src_cat.lower() and "air" in src_cat.lower())
-                    or (ef_dec is not None and str(ef_dec.get("canonical_id") or "").lower() in PUBLIC_CO2_AIR_FOSSIL_IDS)
-                )
+    # C-11(3): Guard air CO2 uptake (e.g., `e281027f` PLA resin: openLCA `isInput=True, amt=+1.833` on emission/air CO2)
+    # under BOTH pre-C-06 (`Input +1.833`) and post-C-06 tidas-toolkit (`Output -1.833` with `elementaryDirectionNormalization`),
+    # routing cleanly to public biogenic resource-from-air uptake `da174fac` (`Input +1.833`) instead of fossil `08a91e70-...-923d`.
+    is_co2_air_flow = (
+        orig_fid.lower() in PUBLIC_CO2_AIR_FOSSIL_IDS
+        or (
+            "carbon dioxide" in src_name.lower()
+            and (
+                ("emission" in src_cat.lower() and "air" in src_cat.lower())
+                or (ef_dec is not None and str(ef_dec.get("canonical_id") or "").lower() in PUBLIC_CO2_AIR_FOSSIL_IDS)
             )
         )
     )
-    if is_input_co2_air_uptake:
+    sex_is_input_pos = False
+    if sex is not None and bool(sex.get("isInput")):
+        try:
+            sex_is_input_pos = float(str(sex.get("amount") or "0")) > 0.0
+        except ValueError:
+            sex_is_input_pos = False
+
+    is_pre_c06_co2_uptake = ex_dir == "Input" and cur_amt > 0.0 and is_co2_air_flow
+    is_post_c06_co2_uptake = (
+        is_co2_air_flow
+        and ex_dir == "Output"
+        and cur_amt < 0.0
+        and (elem_dir_normalized or sex_is_input_pos)
+    )
+    if is_pre_c06_co2_uptake or is_post_c06_co2_uptake:
         cid = PUBLIC_CO2_UPTAKE_BIOGENIC_ID
         cver = PUBLIC_CO2_UPTAKE_BIOGENIC_VERSION
         cname = PUBLIC_CO2_UPTAKE_BIOGENIC_NAME
@@ -407,6 +483,10 @@ def apply_elementary_exchange_rewire(
         ref["common:shortDescription"] = (
             copy.deepcopy(pub_ef_desc[pub_key]) if pub_key in pub_ef_desc else make_lang_en(cname)
         )
+        ex["exchangeDirection"] = "Input"
+        if is_post_c06_co2_uptake:
+            _negate_exchange_amounts_inplace(ex)
+            rewire_stats["ef_co2_post_c06_uptake_unnegated_biogenic"] += 1
         rewire_stats["ef_co2_input_uptake_rerouted_biogenic"] += 1
         rewire_stats["ef_reused_public"] += 1
         return True
@@ -452,12 +532,16 @@ def normalize_or_preserve_avoided_product_exchange(
     sex: Mapping[str, Any] | None,
     flow_type: str,
     rewire_stats: Counter[str],
+    avoided_applied: bool = False,
+    is_avoided_meta: bool = False,
 ) -> bool:
-    """Preserve post-C-03 negative avoided-product exchanges cleanly; normalize legacy positive pre-C-03 ones.
+    """Preserve post-C-03 avoided-product exchanges cleanly; normalize legacy pre-C-03 ones without double negation.
 
+    Handles both positive openLCA avoided products (`+576.84 -> -576.84`) and negative openLCA avoided
+    products (`28277fb5` `iid=10` / `a176e34a` `iid=5`: `-247.45 -> +247.45`).
     Returns True when the exchange represents an avoided-product credit (never a provider).
     """
-    is_avoided_src = bool((sex or {}).get("isAvoidedProduct"))
+    is_avoided_src = bool((sex or {}).get("isAvoidedProduct")) or is_avoided_meta or avoided_applied
     try:
         amt = float(str(ex.get("resultingAmount") if ex.get("resultingAmount") is not None else ex.get("meanAmount") or "0"))
     except ValueError:
@@ -469,26 +553,27 @@ def normalize_or_preserve_avoided_product_exchange(
     if is_avoided_src:
         if ex.get("exchangeDirection") != canonical_dir:
             ex["exchangeDirection"] = canonical_dir
-        if amt > 0.0:
-            # Legacy pre-C-03 b2 output had positive amount -> normalize to negative credit.
-            for field in ("meanAmount", "resultingAmount"):
-                if field in ex and ex[field] is not None:
-                    try:
-                        ex[field] = fmt_num(-abs(float(str(ex[field]))))
-                    except ValueError:
-                        pass
-            min_v = ex.get("minimumAmount")
-            max_v = ex.get("maximumAmount")
-            if min_v is not None or max_v is not None:
-                try:
-                    new_min = fmt_num(-float(str(max_v))) if max_v is not None else None
-                    new_max = fmt_num(-float(str(min_v))) if min_v is not None else None
-                    if new_min is not None:
-                        ex["minimumAmount"] = new_min
-                    if new_max is not None:
-                        ex["maximumAmount"] = new_max
-                except ValueError:
-                    pass
+        if avoided_applied:
+            # Post-C-03 tidas-toolkit already normalized direction & negated amount; NEVER double-negate!
+            rewire_stats["avoided_product_preserved"] += 1
+            return True
+
+        sex_amt: float | None = None
+        if sex is not None and sex.get("amount") is not None:
+            try:
+                sex_amt = float(str(sex["amount"]))
+            except ValueError:
+                sex_amt = None
+
+        needs_legacy_negation = False
+        if sex_amt is not None and sex_amt != 0.0 and amt != 0.0:
+            # Legacy pre-C-03 output copied source sign verbatim (same sign as sex_amt); post-C-03 has opposite sign.
+            needs_legacy_negation = (sex_amt > 0.0 and amt > 0.0) or (sex_amt < 0.0 and amt < 0.0)
+        elif amt > 0.0:
+            needs_legacy_negation = True
+
+        if needs_legacy_negation:
+            _negate_exchange_amounts_inplace(ex)
             rewire_stats["avoided_product_legacy_normalized"] += 1
         else:
             rewire_stats["avoided_product_preserved"] += 1
@@ -575,6 +660,7 @@ def build_coproduct_tidas_process(
     expected_provider_dir = "Input" if inferred_ft in ("WASTE_FLOW", "Waste flow") else "Output"
 
     # Identify all co-product internal IDs and target co-product internal ID in TIDAS exchanges.
+    trace_flags = extract_exchange_trace_flags(parent_doc)
     exs = as_list((pds.get("exchanges") or {}).get("exchange"))
     qref_iid = str((pi.get("quantitativeReference") or {}).get("referenceToReferenceFlow") or "")
     src_ex_by_iid: dict[str, dict[str, Any]] = {
@@ -606,9 +692,14 @@ def build_coproduct_tidas_process(
         direction = str(ex.get("exchangeDirection") or "").strip()
         if direction != expected_provider_dir:
             continue
-        sex = src_ex_by_iid.get(iid)
-        if sex is not None and bool(sex.get("isAvoidedProduct")):
+        tflags = trace_flags.get(iid) or {}
+        if tflags.get("is_avoided_product") or tflags.get("avoided_product_applied"):
             continue
+        sex = src_ex_by_iid.get(iid)
+        if sex is not None:
+            s_fid = str(((sex.get("flow") or {}).get("@id") or "")).lower()
+            if (not s_fid or s_fid == fid) and bool(sex.get("isAvoidedProduct")):
+                continue
         try:
             amt = float(str(ex.get("resultingAmount") if ex.get("resultingAmount") is not None else ex.get("meanAmount") or "0"))
         except ValueError:
@@ -1004,6 +1095,7 @@ def main() -> None:
         is_coprod: bool,
     ) -> tuple[str, dict[str, Any], str]:
         ver, existing = choose_existing_version(db_procs.get(pid), "01.01.000")
+        trace_flags = extract_exchange_trace_flags(raw_tidas_doc)
         doc = strip_prohibited_metadata(copy.deepcopy(raw_tidas_doc))
         pds = doc["processDataSet"]
         pi = pds["processInformation"]
@@ -1067,8 +1159,14 @@ def main() -> None:
             src_flow = src_flows.get(orig_fid)
             ft = str(src_flow.get("flowType") or "") if src_flow else ""
 
+            tflags = trace_flags.get(iid) or {}
             if ft == "ELEMENTARY_FLOW":
                 ef_dec = ef_map.get(orig_fid)
+                sex_elem = src_ex_by_iid.get(iid)
+                if sex_elem is not None:
+                    s_efid = str(((sex_elem.get("flow") or {}).get("@id") or "")).lower()
+                    if s_efid and s_efid != orig_fid:
+                        sex_elem = None
                 reused_pub = apply_elementary_exchange_rewire(
                     ex,
                     orig_fid=orig_fid,
@@ -1076,18 +1174,27 @@ def main() -> None:
                     ef_dec=ef_dec,
                     pub_ef_desc=pub_ef_desc,
                     rewire_stats=rewire_stats,
+                    sex=sex_elem,
+                    elem_dir_normalized=bool(tflags.get("elementary_direction_normalized")),
                 )
                 if not reused_pub:
                     referenced_base_private_flows.add(orig_fid)
                     rewire_stats["ef_kept_private"] += 1
             else:
-                # Product or Waste flow (preserve C-03 avoided-product negative amounts & canonical direction!)
+                # Product or Waste flow (preserve C-03 avoided-product amounts & canonical direction without double negation!)
                 sex = src_ex_by_iid.get(iid)
+                sex_aligned = sex
+                if sex_aligned is not None:
+                    s_tfid = str(((sex_aligned.get("flow") or {}).get("@id") or "")).lower()
+                    if s_tfid and s_tfid != orig_fid:
+                        sex_aligned = None
                 is_avoided = normalize_or_preserve_avoided_product_exchange(
                     ex,
-                    sex=sex,
+                    sex=sex_aligned,
                     flow_type=ft,
                     rewire_stats=rewire_stats,
+                    avoided_applied=bool(tflags.get("avoided_product_applied")),
+                    is_avoided_meta=bool(tflags.get("is_avoided_product")),
                 )
                 if args.enable_provider_flows and orig_fid in multi_provider_flows:
                     if iid == qref_iid:

@@ -59,7 +59,7 @@ BLOCKED_CO2_UPTAKE_FOSSIL_IDS: frozenset[str] = frozenset(
     }
 )
 
-# Legacy retired uncharacterized ELCD / EF-03 uncharacterized flows blocked from auto-matching.
+# Legacy retired uncharacterized ELCD / EF-03 uncharacterized / EF-16 PR #3 zero-CF duplicate soil flows blocked from auto-matching.
 BLOCKED_PUBLIC_EF_UUIDS: frozenset[str] = frozenset(
     {
         "fe0acd60-3ddc-11dd-af57-0050c2490048",  # Deleted ELCD carbon dioxide@03.00.000 (CF=0)
@@ -73,6 +73,9 @@ BLOCKED_PUBLIC_EF_UUIDS: frozenset[str] = frozenset(
         "4d9a8790-3ddd-11dd-935b-0050c2490048",  # Uncharacterized FC-318 (urban)
         "4d9a8790-3ddd-11dd-935c-0050c2490048",  # Uncharacterized FC-318 (non-urban)
         "f2154a66-6555-11dd-ad8b-0800200c9a66",  # Uncharacterized FC-318 (stratosphere)
+        "7bd57a67-e05a-426a-9b97-16638d41fad9",  # EF-16: PR #3 duplicate Silicon (non-agricultural soil, CF=0)
+        "84ae695d-4e87-4e02-9152-261516d4975d",  # EF-16: PR #3 duplicate Phosphorus (non-agricultural soil, CF=0)
+        "8d467a31-5ee4-4890-83ea-d7d191034dfc",  # EF-16: PR #3 duplicate Oils, unspecified (non-agricultural soil, CF=0)
     }
 )
 
@@ -146,10 +149,7 @@ def norm_text(s: str) -> str:
 
 
 def clean_cas(raw: Any) -> str:
-    s = str(raw or "").strip()
-    if s.lower().startswith("cas "):
-        s = s[4:].strip()
-    return s if CAS_RE.match(s) else ""
+    return ef_guards.normalize_cas_number(str(raw or ""))
 
 
 def origin_tag(name: str) -> str:
@@ -163,9 +163,16 @@ def origin_tag(name: str) -> str:
     return "unqualified"
 
 
+def is_co2_flow(name: str, cas: str) -> bool:
+    """Return True strictly for Carbon dioxide (CAS 124-38-9), excluding Methane/CO."""
+    if clean_cas(cas) == "124-38-9":
+        return True
+    return name.strip().lower().startswith("carbon dioxide")
+
+
 def is_carbon_ghg(name: str, cas: str) -> bool:
     nl = name.lower()
-    if cas in ("124-38-9", "74-82-8", "630-08-0"):
+    if clean_cas(cas) in ("124-38-9", "74-82-8", "630-08-0"):
         return True
     return any(
         nl.startswith(p)
@@ -291,24 +298,15 @@ def fp_dim_from_pub_meta(rec: dict[str, Any]) -> str:
 
 
 def is_water_match_compatible(src_name: str, src_cat: str, cand: Mapping[str, Any]) -> bool:
-    """C-11(1): Prevent saline/brackish, reclaimed, and atmospheric water from mapping to freshwater CFs."""
+    """C-11(1): Prevent saline/brackish, reclaimed, atmospheric, and air-emission water from crossing water classes."""
     src_wq = ef_guards.classify_water_quality(src_name, src_cat)
     if src_wq is None:
         return True
     cid = str(cand.get("id") or "").lower()
     cand_wq = ef_guards.classify_water_quality(str(cand.get("base_name") or ""), str(cand.get("cls_str") or ""))
-    if src_wq in ("saline", "reclaimed", "atmospheric"):
-        if cid in FRESHWATER_CHAR_UUIDS:
-            return False
-        if src_wq == "saline":
-            return cand_wq == "saline"
-        if src_wq == "atmospheric":
-            return cand_wq == "atmospheric"
-        if src_wq == "reclaimed":
-            return cand_wq == "reclaimed"
-    if src_wq == "fresh" and cand_wq in ("saline", "reclaimed", "atmospheric"):
+    if src_wq != "fresh" and cid in FRESHWATER_CHAR_UUIDS:
         return False
-    return True
+    return cand_wq == src_wq
 
 
 def is_candidate_guard_compatible(
@@ -329,15 +327,19 @@ def is_candidate_guard_compatible(
     ):
         return False
     # C-11(3) + EF-09: Resource-from-air CO2 uptake must NEVER map to fossil CO2 uptake (`e99843b7` / `726a7406`).
-    if src_med == "resource" and is_carbon_ghg(src_name, src_cas) and cid in BLOCKED_CO2_UPTAKE_FOSSIL_IDS:
+    if src_med == "resource" and is_co2_flow(src_name, src_cas) and cid in BLOCKED_CO2_UPTAKE_FOSSIL_IDS:
         return False
     if not is_water_match_compatible(src_name, src_cat, cand):
         return False
     if not origin_compatible(src_name, src_cas, src_orig, str(cand.get("orig") or ""), src_med=src_med):
         return False
-    # EF-03 / EF-11..EF-15 risk families require LCIA-characterized canonical targets.
-    src_risk = ef_guards.classify_ef31_risk_family(src_name, src_cas)
-    cand_risk = ef_guards.classify_ef31_risk_family(str(cand.get("base_name") or ""), str(cand.get("cas") or ""))
+    # EF-03 / EF-11..EF-16 risk families require LCIA-characterized canonical targets.
+    src_risk = ef_guards.classify_ef31_risk_family(src_name, src_cas, compartment=src_cat)
+    cand_risk = ef_guards.classify_ef31_risk_family(
+        str(cand.get("base_name") or ""),
+        str(cand.get("cas") or ""),
+        compartment=str(cand.get("cls_str") or ""),
+    )
     if (src_risk is not None or cand_risk is not None) and int(cand.get("lcia_hits") or 0) <= 0:
         return False
     return True
@@ -354,9 +356,9 @@ def origin_compatible(
     """Strict A-P0-1 + C-11(3) guard.
 
     - Emissions: unqualified carbon GHGs MUST match fossil or unqualified, NEVER biogenic/lulucf.
-    - Resources from air (CO2 uptake): unqualified CO2 MUST match biogenic (`da174fac`), NEVER fossil (`e99843b7`)!
+    - Resources from air (CO2 uptake ONLY): unqualified CO2 MUST match biogenic (`da174fac`), NEVER fossil (`e99843b7`)!
     """
-    if src_med == "resource" and is_carbon_ghg(src_name, src_cas) and src_orig == "unqualified":
+    if src_med == "resource" and is_co2_flow(src_name, src_cas) and src_orig == "unqualified":
         return pub_orig == "biogenic"
     if src_orig == "biogenic":
         return pub_orig == "biogenic"
@@ -378,12 +380,13 @@ def rank_candidate(
     cand: dict[str, Any],
     *,
     src_med: str = "",
+    src_cas: str = "",
 ) -> tuple[int, int, int, int, int, str]:
     """Higher tuple = better canonical public st=100 match."""
     sub_exact = 2 if cand["sub"] == src_sub else (1 if cand["sub"] == "unspecified" else 0)
     # Prefer explicit (fossil) for unqualified carbon GHG emissions; explicit (biogenic) for air CO2 resource uptake.
     orig_pref = 0
-    if src_med == "resource" and src_orig == "unqualified" and cand["orig"] == "biogenic":
+    if src_med == "resource" and is_co2_flow(src_name, src_cas) and src_orig == "unqualified" and cand["orig"] == "biogenic":
         orig_pref = 3
     elif src_orig == "biogenic" and cand["orig"] == "biogenic":
         orig_pref = 3
@@ -426,6 +429,10 @@ def _match_approved_cross_dim_conversion(
     if wq == "atmospheric":
         if src_dim == "Mass" and pub_dim == "Volume":
             return (0.001, "Atmospheric water density 1000 kg/m3 -> 0.001 m3/kg")
+        return None
+    if wq == "air_emission":
+        if src_dim == "Mass" and pub_dim == "Volume":
+            return (0.001, "Water vapour / air emission density 1000 kg/m3 -> 0.001 m3/kg")
         return None
     # Uranium Mass -> Energy (560,000 MJ/kg) ONLY applies to ground resource extraction inputs (`94f485ec`, `af4664da`).
     if nn == "uranium" and src_dim == "Mass" and pub_dim == "Energy":
@@ -501,7 +508,10 @@ def resolve_single_uslci_ef(
         ]
         if not filtered:
             return None
-        filtered.sort(key=lambda c: rank_candidate(src_name, src_sub, src_orig, c, src_med=src_med), reverse=True)
+        filtered.sort(
+            key=lambda c: rank_candidate(src_name, src_sub, src_orig, c, src_med=src_med, src_cas=src_cas),
+            reverse=True,
+        )
         return filtered[0]
 
     # Tier 0: Direct UUID match in public st=100 (same med, dim, origin, water/risk guards)
@@ -530,8 +540,8 @@ def resolve_single_uslci_ef(
         if cand is not None:
             return _build_decision(cand, tier="tier0c_canonical_ef31_land_transformation"), None, None
 
-    # Tier 0d (C-11(3)): Air resource CO2 uptake -> canonical biogenic `da174fac`
-    if src_med == "resource" and src_sub == "air" and is_carbon_ghg(src_name, src_cas) and src_orig in ("unqualified", "biogenic"):
+    # Tier 0d (C-11(3)): Air resource CO2 uptake ONLY -> canonical biogenic `da174fac` (never Methane!)
+    if src_med == "resource" and src_sub == "air" and is_co2_flow(src_name, src_cas) and src_orig in ("unqualified", "biogenic"):
         cand = pub_by_id.get(PUBLIC_CO2_UPTAKE_BIOGENIC_ID)
         if cand is not None and cand["dim"] == src_dim:
             v6_old = str(v6.get("canonical_flow_id") or "") if v6 else ""
@@ -605,7 +615,8 @@ def resolve_single_uslci_ef(
             alt_names.append(norm_text(src_name.replace("biogenic", "").strip(" ,;")) + " biogenic")
         elif is_carbon_ghg(src_name, src_cas) and src_orig == "unqualified":
             if src_med == "resource":
-                alt_names.insert(0, nn + " biogenic")
+                if is_co2_flow(src_name, src_cas):
+                    alt_names.insert(0, nn + " biogenic")
             else:
                 alt_names.insert(0, nn + " fossil")
         for an in alt_names:
@@ -615,12 +626,12 @@ def resolve_single_uslci_ef(
                     matched_tier = "tier3_det_name_med_dim"
                     break
 
-    # Tier 3b: Approved physical cross-dimension match (fresh/saline/atmospheric water Mass->Volume; Uranium resource/ground Mass->Energy 560,000 MJ/kg)
+    # Tier 3b: Approved physical cross-dimension match (water Mass->Volume; Uranium resource/ground Mass->Energy 560,000 MJ/kg)
     if not best:
         nn = norm_text(src_name)
         wq = ef_guards.classify_water_quality(src_name, src_cat)
         target_dims: list[str] = []
-        if wq in ("fresh", "saline", "atmospheric") and src_dim == "Mass":
+        if wq in ("fresh", "saline", "atmospheric", "air_emission") and src_dim == "Mass":
             target_dims.append("Volume")
         elif nn == "uranium" and src_dim == "Mass" and src_med == "resource" and src_sub == "ground":
             target_dims.append("Energy")
@@ -638,6 +649,9 @@ def resolve_single_uslci_ef(
                     pool.extend(pub_by_name_med.get((kname, src_med), []))
             elif wq == "atmospheric":
                 for kname in ("water in air", "green water", "water"):
+                    pool.extend(pub_by_name_med.get((kname, src_med), []))
+            elif wq == "air_emission":
+                for kname in ("water", "water vapour"):
                     pool.extend(pub_by_name_med.get((kname, src_med), []))
             else:
                 pool.extend(pub_by_name_med.get((nn, src_med), []))
@@ -752,8 +766,10 @@ def main() -> None:
     out_dir = ws / "b4_resolution"
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. Load public LCIA method hit counts per flow UUID
-    lcia_hit_count: Counter[str] = Counter()
+    # 1. Load public LCIA method hit counts keyed by (flow_id, flow_version) aligned with Rust worker BiosphereFlowAxisKey.
+    # Factors omitting @version fall back to empty-version key so stale versions (e.g. @03.00.000) never inherit CFs from newer versions.
+    lcia_hit_count_ver: Counter[tuple[str, str]] = Counter()
+    lcia_hit_count_unver: Counter[str] = Counter()
     with gzip.open(snap_dir / "public_lciamethods_st100.jsonl.gz", "rt", encoding="utf-8") as fh:
         for line in fh:
             if not line.strip():
@@ -763,14 +779,23 @@ def main() -> None:
             facs = (lds.get("characterisationFactors") or {}).get("factor") or []
             if isinstance(facs, dict):
                 facs = [facs]
-            seen_m: set[str] = set()
+            seen_m_ver: set[tuple[str, str]] = set()
+            seen_m_unver: set[str] = set()
             for f in facs:
-                fid = str((f.get("referenceToFlowDataSet") or {}).get("@refObjectId") or "").lower()
-                if fid and fid not in seen_m:
-                    seen_m.add(fid)
-                    lcia_hit_count[fid] += 1
+                ref = f.get("referenceToFlowDataSet") or {}
+                fid = str(ref.get("@refObjectId") or "").lower()
+                fver = str(ref.get("@version") or "").strip()
+                if not fid:
+                    continue
+                if fver:
+                    if (fid, fver) not in seen_m_ver:
+                        seen_m_ver.add((fid, fver))
+                        lcia_hit_count_ver[(fid, fver)] += 1
+                elif fid not in seen_m_unver:
+                    seen_m_unver.add(fid)
+                    lcia_hit_count_unver[fid] += 1
 
-    # 2. Index 106,340 public st=100 elementary flows
+    # 2. Index 106,340 public st=100 elementary flows (deduplicated to highest version per UUID before building secondary indexes)
     pub_by_id: dict[str, dict[str, Any]] = {}
     pub_by_cas_med: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     pub_by_name_med: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
@@ -784,6 +809,7 @@ def main() -> None:
             if r.get("flow_type") != "Elementary flow":
                 continue
             fid = r["id"].lower()
+            ver = str(r["version"]).strip()
             bn = ef_guards.unescape_synonym_text(get_en(r.get("base_name")))
             cls_str = json.dumps(r.get("classification") or "")
             med, sub = parse_medium_and_sub(cls_str, bn)
@@ -800,9 +826,10 @@ def main() -> None:
                 for s_item in syns_raw:
                     if isinstance(s_item, dict) and str(s_item.get("@xml:lang", "")).lower() == "en":
                         clean_syns.extend(ef_guards.parse_clean_synonyms(str(s_item.get("#text") or "")))
+            lcia_hits = lcia_hit_count_ver.get((fid, ver), 0) + lcia_hit_count_unver.get(fid, 0)
             entry = {
                 "id": fid,
-                "version": r["version"],
+                "version": ver,
                 "base_name": bn,
                 "norm_name": norm_text(bn),
                 "cas": cas,
@@ -810,19 +837,21 @@ def main() -> None:
                 "sub": sub,
                 "dim": dim,
                 "orig": orig,
-                "lcia_hits": lcia_hit_count.get(fid, 0),
+                "lcia_hits": lcia_hits,
                 "cls_str": cls_str,
                 "clean_synonyms": clean_syns,
             }
-            # Keep highest version per UUID
+            # Keep highest version per UUID (tie-breaking on characterized version if needed)
             prev = pub_by_id.get(fid)
             if prev is None or entry["version"] > prev["version"]:
                 pub_by_id[fid] = entry
-            if cas:
-                pub_by_cas_med[(cas, med)].append(entry)
-            if entry["norm_name"]:
-                pub_by_name_med[(entry["norm_name"], med)].append(entry)
-            pub_by_med_dim[(med, dim)].append(entry)
+
+    for entry in pub_by_id.values():
+        if entry["cas"]:
+            pub_by_cas_med[(entry["cas"], entry["med"])].append(entry)
+        if entry["norm_name"]:
+            pub_by_name_med[(entry["norm_name"], entry["med"])].append(entry)
+        pub_by_med_dim[(entry["med"], entry["dim"])].append(entry)
 
     # 3. Load historical decisions-v6
     v6_by_src: dict[str, dict[str, Any]] = {}

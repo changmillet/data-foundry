@@ -55,17 +55,18 @@ REPORTS_DIR = SCRIPT_DIR.parent
 FOUNDRY_ROOT = SCRIPT_DIR.parent.parent
 WORKSPACE_ROOT = FOUNDRY_ROOT.parent
 CONSOLE_ROOT = Path(
-    os.environ.get("TIANGONG_DATA_CONSOLE_ROOT", str(WORKSPACE_ROOT.parent / "tiangong-lca-data-console"))
+    os.environ.get("LCA_DATA_CONSOLE_ROOT")
+    or os.environ.get("TIANGONG_DATA_CONSOLE_ROOT")
+    or str(WORKSPACE_ROOT.parent / "tiangong-lca-data-console")
 )
 WS_DIR = FOUNDRY_ROOT / ".foundry" / "workspaces" / "bafu-fusion-20261204"
 OUT_DIR = WS_DIR / "p3b_round2"
-OUT_DIR.mkdir(parents=True, exist_ok=True)
 
 for _p in (str(SCRIPT_DIR), str(REPORTS_DIR), str(CONSOLE_ROOT / "workflows" / "database-change" / "contracts")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from _fusion_lib import verify  # noqa: E402
+from _fusion_lib import ef_guards, verify  # noqa: E402
 import p3_design_and_sim_all as p3  # noqa: E402
 try:
     import validate_matrix_readiness as vmr  # noqa: E402
@@ -414,6 +415,64 @@ def make_flow_ref(target_id: str, target_ver: str, short_desc: Any, ext: str = "
     }
 
 
+def pick_round2_public_ef(
+    cands: list[dict[str, Any]],
+    strict_medium: str,
+    prefs: list[str],
+    src_unit: str,
+    name_l: str,
+    ex_dir: str,
+    *,
+    src_name: str = "",
+    src_cas: str = "",
+    src_comp: str = "",
+    char_platform_pairs: set[tuple[str, str]] | None = None,
+) -> tuple[dict[str, Any], float, str] | None:
+    """Pick best public EF candidate enforcing strict medium, R3 units, and ALL p3 C-09 risk-family/ELCD guards."""
+    eff_src_name = src_name or name_l
+    norm_src_cas = p3.norm_cas(src_cas)
+    risk_family = ef_guards.classify_ef31_risk_family(eff_src_name, norm_src_cas, compartment=src_comp)
+    char_pairs = char_platform_pairs or set()
+
+    filtered = []
+    for c in cands:
+        if strict_medium == "res_any":
+            if not str(c.get("comp") or "").startswith("resources"):
+                continue
+        elif c.get("medium") != strict_medium:
+            continue
+        if p3._is_candidate_blocked(c, bafu_en=eff_src_name, cas=norm_src_cas, risk_family=risk_family):
+            continue
+        scale, rule = resolve_r3_unit_scale(src_unit, c.get("ref_unit", ""), name_l)
+        if scale is None:
+            continue
+        filtered.append((c, scale, rule))
+    if not filtered:
+        return None
+
+    # Rank by: (1) preferred subcompartment index, (2) non-regional default, (3) CF hit for direction, (4) EF 3.1 char, (5) exact 1:1 unit, (6) deterministic id
+    def rank_key(item: tuple[dict[str, Any], float, str]) -> tuple[Any, ...]:
+        c, scale, _ = item
+        comp = str(c.get("comp") or "")
+        pref_idx = len(prefs) + 1
+        for idx, p in enumerate(prefs):
+            if comp == p or comp.startswith(p + " /"):
+                pref_idx = idx
+                break
+        has_dir_cf = (str(c.get("id") or ""), ex_dir.upper()) in char_pairs
+        return (
+            pref_idx,
+            0 if c.get("is_nonreg_default") else 1,
+            0 if has_dir_cf else 1,
+            0 if c.get("is_ef31_char") else 1,
+            0 if scale == 1.0 else 1,
+            str(c.get("id") or ""),
+        )
+
+    filtered.sort(key=rank_key)
+    return filtered[0]
+
+
 def build_round2_state() -> dict[str, Any]:
     """Run Round-1 state builder, then apply deterministic Round-2 precision fusion in memory."""
     t0 = time.time()
@@ -451,14 +510,15 @@ def build_round2_state() -> dict[str, Any]:
                     lu_out_ids.add(fid.lower())
 
     for fid, info in pub_ef_by_id.items():
-        en = (info.get("en") or "").strip().lower()
+        en = ef_guards.unescape_synonym_text(info.get("en") or "").strip().lower()
         comp = (info.get("comp") or "").strip().lower()
-        cas = (info.get("cas") or "").strip().lstrip("0")
+        cas = p3.norm_cas(info.get("cas"))
         rec = {
             **info,
             "id": fid,
             "en": en,
             "comp": comp,
+            "cas": cas,
             "cas_norm": cas,
             "medium": medium_of_ilcd_comp(comp),
             "short_desc": pub_short_desc.get(fid, {"@xml:lang": "en", "#text": en}),
@@ -492,8 +552,14 @@ def build_round2_state() -> dict[str, Any]:
         u = (u or "").strip()
         return "p" if u == "unit" else u
 
+    ds_num_to_loc = st.get("ds_num_to_loc")
+    ds_num_name_to_loc = st.get("ds_num_name_to_loc")
+    if ds_num_to_loc is None or ds_num_name_to_loc is None:
+        ds_num_to_loc, ds_num_name_to_loc = p3.build_dataset_number_location_index(src2026)
+
     prod_qref_by_key: dict[tuple[str, str, str], set[str]] = defaultdict(set)
     qref_flow_of_proc: dict[str, str] = {}
+    proc_loc_by_pid: dict[str, str] = {}
     flow_unit_of_bafu: dict[str, str] = {}
     for fid, frow in cleaned_flows.items():
         fp_id = p3.get_flow_ref_fp_id(frow["json_ordered"])
@@ -505,6 +571,7 @@ def build_round2_state() -> dict[str, Any]:
         proc_loc = str(
             pds["processInformation"]["geography"]["locationOfOperationSupplyOrProduction"]["@location"]
         ).strip()
+        proc_loc_by_pid[pid] = proc_loc
         src_rec = src2026.get(pid)
         src_qref = next(
             (
@@ -527,7 +594,7 @@ def build_round2_state() -> dict[str, Any]:
                     prod_qref_by_key[k].add(qfid)
                 break
 
-    # Helper to pick best public EF candidate within strict medium & unit/R3 compatibility
+    # Helper to pick best public EF candidate within strict medium, R3 units, and p3 C-09 guards
     def pick_public_ef(
         cands: list[dict[str, Any]],
         strict_medium: str,
@@ -535,44 +602,23 @@ def build_round2_state() -> dict[str, Any]:
         src_unit: str,
         name_l: str,
         ex_dir: str,
+        *,
+        src_name: str = "",
+        src_cas: str = "",
+        src_comp: str = "",
     ) -> tuple[dict[str, Any], float, str] | None:
-        # Filter by strict medium
-        filtered = []
-        for c in cands:
-            if strict_medium == "res_any":
-                if not c["comp"].startswith("resources"):
-                    continue
-            elif c["medium"] != strict_medium:
-                continue
-            scale, rule = resolve_r3_unit_scale(src_unit, c.get("ref_unit", ""), name_l)
-            if scale is None:
-                continue
-            filtered.append((c, scale, rule))
-        if not filtered:
-            return None
-
-        # Rank by: (1) preferred subcompartment index, (2) non-regional default, (3) CF hit for direction, (4) exact 1:1 unit, (5) deterministic id
-        def rank_key(item: tuple[dict[str, Any], float, str]) -> tuple[Any, ...]:
-            c, scale, _ = item
-            comp = c["comp"]
-            pref_idx = len(prefs) + 1
-            for idx, p in enumerate(prefs):
-                if comp == p or comp.startswith(p + " /"):
-                    pref_idx = idx
-                    break
-            has_dir_cf = (c["id"], ex_dir.upper()) in char_platform_pairs
-            return (
-                pref_idx,
-                0 if not c.get("is_nonreg_default") else 0,  # prefer non-regional default if present:
-                0 if c.get("is_nonreg_default") else 1,
-                0 if has_dir_cf else 1,
-                0 if c.get("is_ef31_char") else 1,
-                0 if scale == 1.0 else 1,
-                c["id"],
-            )
-
-        filtered.sort(key=rank_key)
-        return filtered[0]
+        return pick_round2_public_ef(
+            cands,
+            strict_medium,
+            prefs,
+            src_unit,
+            name_l,
+            ex_dir,
+            src_name=src_name,
+            src_cas=src_cas,
+            src_comp=src_comp,
+            char_platform_pairs=char_platform_pairs,
+        )
 
     # Exact public water resource UUID lookup (assert verified)
     water_res_cand = next(
@@ -634,7 +680,7 @@ def build_round2_state() -> dict[str, Any]:
             bn = fds["name"]["baseName"]
             flow_name = str(bn["#text"] if isinstance(bn, dict) else bn[0]["#text"]).strip()
             flow_name_l = flow_name.lower()
-            flow_cas = str(fds.get("CASNumber") or "").strip().lstrip("0")
+            flow_cas = p3.norm_cas(fds.get("CASNumber"))
             sex = (src_by_num_name.get((ex_num, flow_name_l)) or src_by_num.get(ex_num)) if ex_num else None
 
             # ---------------------------------------------------------------
@@ -642,7 +688,12 @@ def build_round2_state() -> dict[str, Any]:
             # ---------------------------------------------------------------
             if sex is not None and str(sex.get("group_code")) != "4":
                 src_nm = sex["name"]
-                src_loc = (sex.get("location") or "").strip()
+                src_loc, _ = p3.resolve_r13a_exchange_location(
+                    sex,
+                    proc_loc=proc_loc_by_pid.get(pid, "GLO"),
+                    ds_num_to_loc=ds_num_to_loc,
+                    ds_num_name_to_loc=ds_num_name_to_loc,
+                )
                 src_u_raw = (sex.get("unit") or "").strip()
                 key = (src_nm, src_loc, norm_tech_unit(src_u_raw))
                 cands = prod_qref_by_key.get(key, set())
@@ -811,33 +862,65 @@ def build_round2_state() -> dict[str, Any]:
                     continue
 
             strict_med, prefs = map_ecospold1_comp_to_ilcd_prefs(src_cat, src_sub)
+            src_comp_tag = f"{src_cat} / {src_sub}"
             picked = None
             match_tag = ""
 
             # 1) Explicit audited scientific alias
             alias_en = ROUND2_EXACT_ALIASES.get(flow_name_l)
             if alias_en and strict_med not in ("other", "land"):
-                picked = pick_public_ef(pub_by_en.get(alias_en, []), strict_med, prefs, src_unit, alias_en, ex_dir)
+                picked = pick_public_ef(
+                    pub_by_en.get(alias_en, []),
+                    strict_med,
+                    prefs,
+                    src_unit,
+                    alias_en,
+                    ex_dir,
+                    src_name=flow_name,
+                    src_cas=flow_cas,
+                    src_comp=src_comp_tag,
+                )
                 if picked:
                     match_tag = "T3_3_exact_alias"
 
             # 2) Exact base_name in same medium (catches resources from water/ground/air & subcompartment fallbacks)
             if picked is None and strict_med not in ("other", "land", "res_any"):
-                picked = pick_public_ef(pub_by_en.get(flow_name_l, []), strict_med, prefs, src_unit, flow_name_l, ex_dir)
+                picked = pick_public_ef(
+                    pub_by_en.get(flow_name_l, []),
+                    strict_med,
+                    prefs,
+                    src_unit,
+                    flow_name_l,
+                    ex_dir,
+                    src_name=flow_name,
+                    src_cas=flow_cas,
+                    src_comp=src_comp_tag,
+                )
                 if picked:
                     match_tag = "T3_3_exact_name_same_medium"
 
-            # 3) Exact CAS in same medium (strictly skipping resource-correction & multi-ore flows!)
+            # 3) Exact CAS in same medium (strictly skipping origin-sensitive, resource-correction & multi-ore flows!)
             if (
                 picked is None
                 and flow_cas
+                and not ef_guards.is_origin_sensitive_flow(flow_name)
                 and strict_med not in ("other", "land", "res_any")
                 and "resource correction" not in flow_name_l
                 and "in crude ore" not in flow_name_l
                 and "in rutile" not in flow_name_l
                 and "in ilmenite" not in flow_name_l
             ):
-                picked = pick_public_ef(pub_by_cas.get(flow_cas, []), strict_med, prefs, src_unit, flow_name_l, ex_dir)
+                picked = pick_public_ef(
+                    pub_by_cas.get(flow_cas, []),
+                    strict_med,
+                    prefs,
+                    src_unit,
+                    flow_name_l,
+                    ex_dir,
+                    src_name=flow_name,
+                    src_cas=flow_cas,
+                    src_comp=src_comp_tag,
+                )
                 if picked:
                     match_tag = "T3_3_exact_cas_same_medium"
 
@@ -1217,6 +1300,7 @@ def run_sim_all_and_export(
                 f"-> R2 med={med} (±10%={p10}%)"
             )
 
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
     # Export mapping audit CSV
     map_csv = OUT_DIR / "round2_mapping_summary.csv"
     with map_csv.open("w", newline="", encoding="utf-8") as fh:
@@ -1316,6 +1400,11 @@ def run_sim_all_and_export(
             cc_bench_records_unchanged,
             threshold_pct=10.0,
             attributions=attributions,
+            require_nonempty=bool(cc_bench_records_unchanged),
+        ),
+        "stale_multiversion_st100": p3.evaluate_bafu_stale_multiversion_st100(
+            st.get("pub_ef_st100_rows") or [],
+            st.get("pub_proc_st100_rows") or [],
         ),
         "worker_solver_parity": verify.compare_solver_parity(
             cc_per_qref,
