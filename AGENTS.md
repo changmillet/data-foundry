@@ -32,9 +32,9 @@ checkPaths:
   - .oxlintrc.json
   - prettier.config.ts
   - tsconfig*.json
-lastReviewedAt: 2026-12-07
-lastReviewedCommit: 221c53d1c63d4e18b6f78eb66f47f7f422828f9a
-lastReviewedNote: "Foundry #361: hardened reports/ external LLM CLI subprocesses with a strict provider-scoped minimal env allowlist (plus codex -s read-only and bounded retries in b4_ai_ef_matcher.py) and explicit AbortSignal.timeout(...) on zh_p4_execute_zero_sql_waves.py fetch calls, consolidated remaining src/ path-containment checks onto shared inside(), merged duplicated canonicalDecimal, replaced hand-rolled CRC32 with Node 24 native zlib.crc32, and verified identityPatchStage was already deduplicated in #360; ownership, public runtime, qualification, authorization, and release boundaries remain unchanged."
+lastReviewedAt: 2026-12-10
+lastReviewedCommit: a9a27cb903db4f1e1be52447b90ed27dc651b6ca
+lastReviewedNote: "Foundry #368: reviewed adoption of published tidas-toolkit v0.3.9 (commit 94cf8591195d27e1d7009c6b244ac7ee066b83a9) in specs/release/runtime-inputs.json alongside package-distribution-contract and test reference updates; ownership, public runtime, qualification, authorization, and release boundaries remain unchanged."
 ---
 
 # AGENTS.md - TianGong LCA Data Foundry

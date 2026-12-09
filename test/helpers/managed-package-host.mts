@@ -76,7 +76,7 @@ export async function verifyManagedPackageHost(
     const contract = JSON.parse(described.stdout).summary.validation_describe;
     nativeVersion = contract.package.version;
     nativeFingerprint = contract.asset_fingerprint;
-    assert.equal(nativeVersion, "0.3.4");
+    assert.equal(nativeVersion, "0.3.9");
     assert.equal(
       nativeFingerprint,
       "64f744ae98aa2bd84555c0946fe5a9a42e5a3cb255ff250c1f9141f321d61b43",

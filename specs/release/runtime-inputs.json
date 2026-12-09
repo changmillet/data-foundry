@@ -64,67 +64,67 @@
     "source_date": "2026-07-30T11:57:02.000Z"
   },
   "tidas": {
-    "version": "0.3.4",
+    "version": "0.3.9",
     "repository": "https://github.com/tiangong-lca/tidas-toolkit",
-    "source_commit": "0f14b48c70a56ecf6a6c036930585a18a2e8728f",
-    "tag": "v0.3.4",
-    "checksum_source": "https://github.com/tiangong-lca/tidas-toolkit/releases/download/v0.3.4/SHA256SUMS",
+    "source_commit": "94cf8591195d27e1d7009c6b244ac7ee066b83a9",
+    "tag": "v0.3.9",
+    "checksum_source": "https://github.com/tiangong-lca/tidas-toolkit/releases/download/v0.3.9/SHA256SUMS",
     "platforms": {
       "darwin-arm64": {
-        "url": "https://github.com/tiangong-lca/tidas-toolkit/releases/download/v0.3.4/tidas-v0.3.4-aarch64-apple-darwin.tar.gz",
-        "sha256": "b613d6afcb63cc77a4ef716f6207860cc4ec28660ec1ac654aef1394a07bf27d",
+        "url": "https://github.com/tiangong-lca/tidas-toolkit/releases/download/v0.3.9/tidas-v0.3.9-aarch64-apple-darwin.tar.gz",
+        "sha256": "db6119ecaa4f296133cadf64fdc5d9203a5a98672af59f7260ca4e31a00e9e37",
         "format": "tar-gzip",
         "target": "aarch64-apple-darwin",
-        "executable": "tidas-v0.3.4-aarch64-apple-darwin/bin/tidas",
-        "manifest": "tidas-v0.3.4-aarch64-apple-darwin/distribution-manifest.json",
-        "license": "tidas-v0.3.4-aarch64-apple-darwin/share/licenses/tidas/LICENSE"
+        "executable": "tidas-v0.3.9-aarch64-apple-darwin/bin/tidas",
+        "manifest": "tidas-v0.3.9-aarch64-apple-darwin/distribution-manifest.json",
+        "license": "tidas-v0.3.9-aarch64-apple-darwin/share/licenses/tidas/LICENSE"
       },
       "linux-arm64": {
-        "url": "https://github.com/tiangong-lca/tidas-toolkit/releases/download/v0.3.4/tidas-v0.3.4-aarch64-unknown-linux-gnu.tar.gz",
-        "sha256": "1b71581f01e2de7c400912e92f8ca385b7cf1ca86016267c7db67ca05f7ef9d2",
+        "url": "https://github.com/tiangong-lca/tidas-toolkit/releases/download/v0.3.9/tidas-v0.3.9-aarch64-unknown-linux-gnu.tar.gz",
+        "sha256": "111b2a6ff360e5dbb863b8a4a3734fbcc4cf89137a005c790de61ffc05c57998",
         "format": "tar-gzip",
         "target": "aarch64-unknown-linux-gnu",
-        "executable": "tidas-v0.3.4-aarch64-unknown-linux-gnu/bin/tidas",
-        "manifest": "tidas-v0.3.4-aarch64-unknown-linux-gnu/distribution-manifest.json",
-        "license": "tidas-v0.3.4-aarch64-unknown-linux-gnu/share/licenses/tidas/LICENSE",
+        "executable": "tidas-v0.3.9-aarch64-unknown-linux-gnu/bin/tidas",
+        "manifest": "tidas-v0.3.9-aarch64-unknown-linux-gnu/distribution-manifest.json",
+        "license": "tidas-v0.3.9-aarch64-unknown-linux-gnu/share/licenses/tidas/LICENSE",
         "requirements": {
           "glibc": "2.38",
-          "binary_sha256": "c5a082632aa93fc89afe11827c6d0558e93e1bf4a6f0a5a46484367daa287639",
-          "evidence": "Public v0.3.4 ELF version-reference table independently inspected with objdump; maximum required GLIBC version is 2.38."
+          "binary_sha256": "6142fbd4430351bdb20799731b13802c7d82d185495b80ccd114bca695816413",
+          "evidence": "Public v0.3.9 ELF version-reference table independently inspected with objdump; maximum required GLIBC version is 2.38."
         }
       },
       "linux-x64": {
-        "url": "https://github.com/tiangong-lca/tidas-toolkit/releases/download/v0.3.4/tidas-v0.3.4-x86_64-unknown-linux-gnu.tar.gz",
-        "sha256": "8e95c99d23e9fb8cced6673032fc574d00997f1c00d2d378a9a28ba1aac6c914",
+        "url": "https://github.com/tiangong-lca/tidas-toolkit/releases/download/v0.3.9/tidas-v0.3.9-x86_64-unknown-linux-gnu.tar.gz",
+        "sha256": "4aa4fcbe2588abc55f2780c10c2c7094f09d03315702b1c0af490794ef2dc65d",
         "format": "tar-gzip",
         "target": "x86_64-unknown-linux-gnu",
-        "executable": "tidas-v0.3.4-x86_64-unknown-linux-gnu/bin/tidas",
-        "manifest": "tidas-v0.3.4-x86_64-unknown-linux-gnu/distribution-manifest.json",
-        "license": "tidas-v0.3.4-x86_64-unknown-linux-gnu/share/licenses/tidas/LICENSE",
+        "executable": "tidas-v0.3.9-x86_64-unknown-linux-gnu/bin/tidas",
+        "manifest": "tidas-v0.3.9-x86_64-unknown-linux-gnu/distribution-manifest.json",
+        "license": "tidas-v0.3.9-x86_64-unknown-linux-gnu/share/licenses/tidas/LICENSE",
         "requirements": {
           "glibc": "2.38",
-          "binary_sha256": "957007745aac72e67724c6cfbe705edd89de88fd744b10a10bebd15083b6b705",
-          "evidence": "Public v0.3.4 ELF version-reference table independently inspected with objdump; maximum required GLIBC version is 2.38."
+          "binary_sha256": "e5b9ce36f69a3ec82f97b108e4fb80503997f10fb63909c2a1e489004f525a41",
+          "evidence": "Public v0.3.9 ELF version-reference table independently inspected with objdump; maximum required GLIBC version is 2.38."
         }
       },
       "win32-x64": {
-        "url": "https://github.com/tiangong-lca/tidas-toolkit/releases/download/v0.3.4/tidas-v0.3.4-x86_64-pc-windows-msvc.zip",
-        "sha256": "1cdb4a02a93eabebab64acabaad3a9c7ff20aabf0c39c3a4c413c4469d6c0e01",
+        "url": "https://github.com/tiangong-lca/tidas-toolkit/releases/download/v0.3.9/tidas-v0.3.9-x86_64-pc-windows-msvc.zip",
+        "sha256": "3dd6cddde22877ea32e921f17fe5e56aeeaa7c19721984d2e0e8056d51992cd4",
         "format": "zip",
         "target": "x86_64-pc-windows-msvc",
-        "executable": "tidas-v0.3.4-x86_64-pc-windows-msvc/bin/tidas.exe",
-        "manifest": "tidas-v0.3.4-x86_64-pc-windows-msvc/distribution-manifest.json",
-        "license": "tidas-v0.3.4-x86_64-pc-windows-msvc/share/licenses/tidas/LICENSE",
+        "executable": "tidas-v0.3.9-x86_64-pc-windows-msvc/bin/tidas.exe",
+        "manifest": "tidas-v0.3.9-x86_64-pc-windows-msvc/distribution-manifest.json",
+        "license": "tidas-v0.3.9-x86_64-pc-windows-msvc/share/licenses/tidas/LICENSE",
         "requirements": {
           "external_runtime_dlls": [],
-          "binary_sha256": "70d3def4213cc5f5eadb2ac20954ed5965ebd72b30289f935e90d68d662e7c89",
+          "binary_sha256": "fa2f2e8c3a5c7a2f2725dd5937dfe53f9d5570e2f8da73984d9dd962e758f0b8",
           "status": "static-crt-verified",
           "issue": "https://github.com/tiangong-lca/tidas-toolkit/issues/187",
-          "evidence": "Public v0.3.4 archive independently verified against exact source-bound SLSA provenance, distribution notices and published SPDX SBOM; PE import inspection finds only Windows OS DLLs. Official native release run 37630999395 passed Windows packaged smoke and reproducible static-CRT qualification."
+          "evidence": "Public v0.3.9 archive independently verified against exact source-bound SLSA provenance, distribution notices and published SPDX SBOM; PE import inspection finds only Windows OS DLLs. Official native release run 48423608615 passed Windows packaged smoke and reproducible static-CRT qualification."
         }
       }
     },
-    "source_date": "2026-10-07T13:23:01.000Z"
+    "source_date": "2026-12-09T22:34:17.000Z"
   },
   "minimum_hosts": {
     "darwin-arm64": {

@@ -45,9 +45,9 @@ related:
   - docs/task-authorization-contract.md
   - docs/public-runtime-contract.md
   - docs/package-distribution-contract.md
-lastReviewedAt: 2026-12-07
-lastReviewedCommit: 221c53d1c63d4e18b6f78eb66f47f7f422828f9a
-lastReviewedNote: "Foundry #361: reviewed consolidation of path-containment checks onto the canonical inside() helper shared via foundry-runtime-cache.ts and re-exported by foundry-runtime-context-fs.ts; runtime roots, package layout, and input/output confinement boundaries remain unchanged."
+lastReviewedAt: 2026-12-10
+lastReviewedCommit: a9a27cb903db4f1e1be52447b90ed27dc651b6ca
+lastReviewedNote: "Foundry #368: reviewed adoption of published tidas-toolkit v0.3.9 (commit 94cf8591195d27e1d7009c6b244ac7ee066b83a9) in specs/release/runtime-inputs.json; runtime roots, package layout, 0.3.x TIDAS qualification handshake, and input/output confinement boundaries remain unchanged."
 ---
 
 # Runtime context
