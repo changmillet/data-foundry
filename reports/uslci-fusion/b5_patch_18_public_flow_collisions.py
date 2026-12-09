@@ -26,14 +26,49 @@ from pathlib import Path
 import sys
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+_SCRIPT_DIR = Path(__file__).resolve().parent
+_REPORTS_DIR = _SCRIPT_DIR.parent
+for _p in (str(_SCRIPT_DIR), str(_REPORTS_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 import _common  # noqa: E402
+from _fusion_lib import ef_guards  # noqa: E402
 
 
 def as_list(x: Any) -> list[Any]:
     if x is None:
         return []
     return x if isinstance(x, list) else [x]
+
+
+def _get_en_text(node: Any) -> str:
+    if isinstance(node, str):
+        return node.strip()
+    if isinstance(node, dict):
+        return str(node.get("#text") or "").strip()
+    if isinstance(node, list):
+        for item in node:
+            if isinstance(item, dict) and str(item.get("@xml:lang") or "").lower() == "en":
+                return str(item.get("#text") or "").strip()
+    return ""
+
+
+def rewrite_colliding_exchange_inplace(ex: dict[str, Any], info: dict[str, Any]) -> bool:
+    """Apply public st=100 collision reuse and C-10 `Transformation, to` Output direction flip."""
+    ref = ex.get("referenceToFlowDataSet")
+    if not isinstance(ref, dict):
+        return False
+    fid = str(ref.get("@refObjectId") or "").lower()
+    ver = str(info["version"])
+    ref["@version"] = ver
+    ref["@uri"] = f"../flows/{fid}_{ver}.xml"
+    ref["common:shortDescription"] = info["shortDescription"]
+    # C-10: Flip EF 3.1 `land use / land transformation` `to ...` flows from Input -> Output.
+    sd_en = _get_en_text(info.get("shortDescription"))
+    if info.get("ftype") == "Elementary flow" and ef_guards.is_land_transformation_to("", sd_en, "land transformation"):
+        if str(ex.get("exchangeDirection") or "") == "Input":
+            ex["exchangeDirection"] = "Output"
+    return True
 
 
 def main() -> None:
@@ -78,13 +113,9 @@ def main() -> None:
                 continue
             fid = str(ref.get("@refObjectId") or "").lower()
             if fid in reuse_map:
-                info = reuse_map[fid]
-                ver = info["version"]
-                ref["@version"] = ver
-                ref["@uri"] = f"../flows/{fid}_{ver}.xml"
-                ref["common:shortDescription"] = info["shortDescription"]
-                changed = True
-                exchanges_updated += 1
+                if rewrite_colliding_exchange_inplace(ex, reuse_map[fid]):
+                    changed = True
+                    exchanges_updated += 1
         if changed:
             _common.write_json_atomic(ppath, doc)
             procs_updated += 1

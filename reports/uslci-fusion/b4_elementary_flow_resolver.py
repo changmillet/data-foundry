@@ -19,6 +19,7 @@ Produces:
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 import csv
 from datetime import datetime, timezone
 import glob
@@ -29,14 +30,72 @@ import re
 import sys
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+_SCRIPT_DIR = Path(__file__).resolve().parent
+_REPORTS_DIR = _SCRIPT_DIR.parent
+for _p in (str(_SCRIPT_DIR), str(_REPORTS_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 import _common  # noqa: E402
+from _fusion_lib import ef_guards  # noqa: E402
 
 FOUNDRY_ROOT = Path(__file__).resolve().parents[2]
 HIST_V6 = FOUNDRY_ROOT / ".foundry/workspaces/uslci-full-import-20260612T093202Z/decisions-v6/identity-decisions.jsonl"
 CAS_RE = re.compile(r"^[0-9]{2,7}-[0-9]{2}-[0-9]$")
 
-# Verified legal cross-dimension unit conversions from 2026-10-02--10-07 (Stage A D1 audit):
+# Freshwater-characterized EF 3.1 UUIDs that MUST NEVER receive saline/brackish, reclaimed, or atmospheric water (C-11).
+FRESHWATER_CHAR_UUIDS: frozenset[str] = frozenset(
+    {
+        "419682fe-60fb-4b43-be89-bf2824b51104",  # water (resources from water, WU CF > 0)
+        "a3876d9b-a3e8-4680-861a-4e08642f1392",  # Water (emissions to water, unspecified, WU CF < 0)
+    }
+)
+
+# Public EF 3.1 CO2 uptake UUIDs (C-11(3) + EF-09): route air CO2 uptake to biogenic `da174fac`, NEVER fossil `e99843b7`/`726a7406`.
+PUBLIC_CO2_UPTAKE_BIOGENIC_ID = "da174fac-e567-42d3-99b5-a688913dc88e"
+BLOCKED_CO2_UPTAKE_FOSSIL_IDS: frozenset[str] = frozenset(
+    {
+        "e99843b7-e598-447a-ab73-d01f179f0f8c",  # carbon dioxide (fossil) resource from air (EF-09)
+        "726a7406-294b-4da6-b772-5612b0be0014",  # Carbon dioxide (fossil) duplicate resource from air (EF-09)
+    }
+)
+
+# Legacy retired uncharacterized ELCD / EF-03 uncharacterized flows blocked from auto-matching.
+BLOCKED_PUBLIC_EF_UUIDS: frozenset[str] = frozenset(
+    {
+        "fe0acd60-3ddc-11dd-af57-0050c2490048",  # Deleted ELCD carbon dioxide@03.00.000 (CF=0)
+        "08a91e70-3ddc-11dd-98af-0050c2490048",  # Uncharacterized literal CFC-113 (26523-64-8)
+        "08a91e70-3ddc-11dd-98b0-0050c2490048",  # Uncharacterized literal CFC-113 (long-term)
+        "08a91e70-3ddc-11dd-98b1-0050c2490048",  # Uncharacterized literal CFC-113 (urban)
+        "08a91e70-3ddc-11dd-98b2-0050c2490048",  # Uncharacterized literal CFC-113 (non-urban)
+        "3e4cdb6a-6556-11dd-ad8b-0800200c9a66",  # Uncharacterized literal CFC-113 (stratosphere)
+        "4d9a8790-3ddd-11dd-9359-0050c2490048",  # Uncharacterized FC-318 (115-25-3)
+        "4d9a8790-3ddd-11dd-935a-0050c2490048",  # Uncharacterized FC-318 (long-term)
+        "4d9a8790-3ddd-11dd-935b-0050c2490048",  # Uncharacterized FC-318 (urban)
+        "4d9a8790-3ddd-11dd-935c-0050c2490048",  # Uncharacterized FC-318 (non-urban)
+        "f2154a66-6555-11dd-ad8b-0800200c9a66",  # Uncharacterized FC-318 (stratosphere)
+    }
+)
+
+# C-11(4): Canonical EF 3.1 `land use / land occupation` base_name targets for USLCI private `Land use` (Area*time) categories.
+USLCI_LAND_OCCUPATION_BY_CATEGORY: dict[str, tuple[str, str]] = {
+    "elementary flows/resource/ground/human-dominated/industrial": ("industrial area", "eb84226d-129f-49d8-8d69-cc484b7a6cbf"),
+    "elementary flows/resource/ground/human-dominated/industrial/urban": ("industrial area", "eb84226d-129f-49d8-8d69-cc484b7a6cbf"),
+    "elementary flows/resource/ground/human-dominated/agricultural": ("agriculture", "e1d56d4e-afe3-4b92-bd51-0a21f75e50a8"),
+    "elementary flows/resource/ground/human-dominated/agricultural/rural": ("agriculture", "e1d56d4e-afe3-4b92-bd51-0a21f75e50a8"),
+    "elementary flows/resource/ground/terrestrial/forest": ("forest", "641d3aa1-93d3-4fb2-9bd8-17600536c3c0"),
+    "elementary flows/resource/ground": ("unspecified", "be7cc1fe-c49e-4cce-9549-3d547f10c189"),
+    "elementary flows/resource/ground/human-dominated": ("unspecified, used", "3b93ab27-c0b5-4376-be16-7946c7dd6d87"),
+    "elementary flows/resource/ground/terrestrial/grassland": ("grassland", "82801171-9dd0-428e-9cb5-1e9c4211b2f7"),
+    "elementary flows/resource/ground/terrestrial/shrubland": ("shrub land", "8ee82f3b-c2dd-4807-8e65-b33dc05f4aee"),
+    "elementary flows/resource/ground/human-dominated/urban": ("urban", "d433f59a-a45d-42a4-88bc-ae8a4f29af39"),
+    "elementary flows/resource/ground/human-dominated/commercial": ("artificial areas", "3f52e820-a921-4ddb-a51b-45fdabc77d6e"),
+    "elementary flows/resource/water/fresh water body/river": ("rivers", "b0faabc0-67b5-4795-934d-4b01132c9b07"),
+    "elementary flows/resource/water/fresh water body/lake": ("lakes", "0cdd51bd-2d06-403b-aa1a-26b8288428f1"),
+    "elementary flows/resource/water": ("water bodies", "871a58d9-bbbb-4cdf-bf84-dd4a90fa7c8e"),
+    "elementary flows/resource/water/saline water body": ("seabed", "e78d81bf-4ad2-4f9b-b8f5-e94c9359a793"),
+}
+
+# Verified legal cross-dimension unit conversions from 2026-10-02--10-07 (Stage A D1 audit) + C-11(2) Uranium:
 # Only allow cross-dimension reuse if explicitly listed here with exact physical conversion factor!
 APPROVED_CROSS_DIM_CONVERSIONS: dict[tuple[str, str, str], tuple[float, str]] = {
     # (norm_substance_prefix, src_dim, pub_dim): (multiplier, rationale)
@@ -46,6 +105,7 @@ APPROVED_CROSS_DIM_CONVERSIONS: dict[tuple[str, str, str], tuple[float, str]] = 
     ("water, saline", "Mass", "Volume"): (0.000975609756097561, "Saline water density 1025 kg/m3"),
     ("water, sea", "Mass", "Volume"): (0.000975609756097561, "Seawater density 1025 kg/m3"),
     ("water, brackish", "Mass", "Volume"): (0.000975609756097561, "Brackish water density 1025 kg/m3"),
+    ("uranium", "Mass", "Energy"): (560000.0, "Nuclear fuel uranium LHV 560,000 MJ/kg (EF 3.1 / BAFU standard)"),
     ("hydrogen", "Energy", "Mass"): (1.0 / 120.0, "Hydrogen LHV 120 MJ/kg (verified if Energy->Mass)"),
 }
 
@@ -113,18 +173,23 @@ def is_carbon_ghg(name: str, cas: str) -> bool:
     ) and not any(k in nl for k in ("methane,", "methanesulf", "dichloromethane", "trichloro", "bromo", "chloro", "fluoro", "nitro"))
 
 
-def parse_medium_and_sub(cat_str: str) -> tuple[str, str]:
+def parse_medium_and_sub(cat_str: str, flow_name: str = "") -> tuple[str, str]:
     sl = cat_str.lower()
+    nl = (flow_name or "").strip().lower()
+    # C-11(4): Recognize USLCI `Land use` (Area*time) and `Ecosystem Services` `Transformation, ...` flows as land resources!
+    if nl == "land use" or nl.startswith(("transformation, from ", "transformation, to ", "occupation, ")):
+        if "resource" in sl or "land" in sl or "ecosystem services" in sl:
+            return "resource", "land"
     if "resource" in sl or "land" in sl:
         if "air" in sl:
             return "resource", "air"
         if "water" in sl:
+            if "sea" in sl or "ocean" in sl or "salt" in sl or "saline" in sl or "brackish" in sl:
+                return "resource", "water_sea"
             if "fresh" in sl or "surface" in sl or "river" in sl or "lake" in sl:
                 return "resource", "water_fresh"
             if "ground" in sl or "subterranean" in sl:
                 return "resource", "water_ground"
-            if "sea" in sl or "ocean" in sl or "salt" in sl or "saline" in sl:
-                return "resource", "water_sea"
             return "resource", "water"
         if "biotic" in sl or "biomass" in sl:
             return "resource", "biotic"
@@ -144,7 +209,7 @@ def parse_medium_and_sub(cat_str: str) -> tuple[str, str]:
             return "air", "high_stack"
         return "air", "unspecified"
     if "water" in sl:
-        if "sea" in sl or "ocean" in sl or "salt" in sl or "saline" in sl or "marine" in sl:
+        if "sea" in sl or "ocean" in sl or "salt" in sl or "saline" in sl or "marine" in sl or "brackish" in sl:
             return "water", "sea"
         if "ground" in sl or "subterranean" in sl:
             return "water", "ground"
@@ -225,8 +290,74 @@ def fp_dim_from_pub_meta(rec: dict[str, Any]) -> str:
     return sd or "Unknown"
 
 
-def origin_compatible(src_name: str, src_cas: str, src_orig: str, pub_orig: str) -> bool:
-    """Strict A-P0-1 guard: unqualified carbon GHGs MUST match fossil or unqualified, NEVER biogenic/lulucf!"""
+def is_water_match_compatible(src_name: str, src_cat: str, cand: Mapping[str, Any]) -> bool:
+    """C-11(1): Prevent saline/brackish, reclaimed, and atmospheric water from mapping to freshwater CFs."""
+    src_wq = ef_guards.classify_water_quality(src_name, src_cat)
+    if src_wq is None:
+        return True
+    cid = str(cand.get("id") or "").lower()
+    cand_wq = ef_guards.classify_water_quality(str(cand.get("base_name") or ""), str(cand.get("cls_str") or ""))
+    if src_wq in ("saline", "reclaimed", "atmospheric"):
+        if cid in FRESHWATER_CHAR_UUIDS:
+            return False
+        if src_wq == "saline":
+            return cand_wq == "saline"
+        if src_wq == "atmospheric":
+            return cand_wq == "atmospheric"
+        if src_wq == "reclaimed":
+            return cand_wq == "reclaimed"
+    if src_wq == "fresh" and cand_wq in ("saline", "reclaimed", "atmospheric"):
+        return False
+    return True
+
+
+def is_candidate_guard_compatible(
+    src_name: str,
+    src_cat: str,
+    src_cas: str,
+    src_med: str,
+    src_orig: str,
+    cand: Mapping[str, Any],
+) -> bool:
+    """Apply C-11, EF-03/EF-09/EF-11..EF-16, and legacy ELCD guards to a public EF candidate."""
+    cid = str(cand.get("id") or "").lower()
+    if cid in BLOCKED_PUBLIC_EF_UUIDS:
+        return False
+    if ef_guards.is_legacy_uncharacterized_elcd_flow(
+        str(cand.get("version") or ""),
+        is_ef31_char=int(cand.get("lcia_hits") or 0) > 0,
+    ):
+        return False
+    # C-11(3) + EF-09: Resource-from-air CO2 uptake must NEVER map to fossil CO2 uptake (`e99843b7` / `726a7406`).
+    if src_med == "resource" and is_carbon_ghg(src_name, src_cas) and cid in BLOCKED_CO2_UPTAKE_FOSSIL_IDS:
+        return False
+    if not is_water_match_compatible(src_name, src_cat, cand):
+        return False
+    if not origin_compatible(src_name, src_cas, src_orig, str(cand.get("orig") or ""), src_med=src_med):
+        return False
+    # EF-03 / EF-11..EF-15 risk families require LCIA-characterized canonical targets.
+    src_risk = ef_guards.classify_ef31_risk_family(src_name, src_cas)
+    cand_risk = ef_guards.classify_ef31_risk_family(str(cand.get("base_name") or ""), str(cand.get("cas") or ""))
+    if (src_risk is not None or cand_risk is not None) and int(cand.get("lcia_hits") or 0) <= 0:
+        return False
+    return True
+
+
+def origin_compatible(
+    src_name: str,
+    src_cas: str,
+    src_orig: str,
+    pub_orig: str,
+    *,
+    src_med: str = "",
+) -> bool:
+    """Strict A-P0-1 + C-11(3) guard.
+
+    - Emissions: unqualified carbon GHGs MUST match fossil or unqualified, NEVER biogenic/lulucf.
+    - Resources from air (CO2 uptake): unqualified CO2 MUST match biogenic (`da174fac`), NEVER fossil (`e99843b7`)!
+    """
+    if src_med == "resource" and is_carbon_ghg(src_name, src_cas) and src_orig == "unqualified":
+        return pub_orig == "biogenic"
     if src_orig == "biogenic":
         return pub_orig == "biogenic"
     if src_orig == "lulucf":
@@ -245,12 +376,16 @@ def rank_candidate(
     src_sub: str,
     src_orig: str,
     cand: dict[str, Any],
-) -> tuple[int, int, int, int, str, str]:
+    *,
+    src_med: str = "",
+) -> tuple[int, int, int, int, int, str]:
     """Higher tuple = better canonical public st=100 match."""
     sub_exact = 2 if cand["sub"] == src_sub else (1 if cand["sub"] == "unspecified" else 0)
-    # Prefer explicit (fossil) for unqualified carbon GHGs when EF 3.1 hits it
+    # Prefer explicit (fossil) for unqualified carbon GHG emissions; explicit (biogenic) for air CO2 resource uptake.
     orig_pref = 0
-    if src_orig == "biogenic" and cand["orig"] == "biogenic":
+    if src_med == "resource" and src_orig == "unqualified" and cand["orig"] == "biogenic":
+        orig_pref = 3
+    elif src_orig == "biogenic" and cand["orig"] == "biogenic":
         orig_pref = 3
     elif src_orig == "lulucf" and cand["orig"] == "lulucf":
         orig_pref = 3
@@ -269,6 +404,345 @@ def rank_candidate(
         name_exact,
         cand["version"],
     )
+
+
+def _match_approved_cross_dim_conversion(
+    src_name: str,
+    src_cat: str,
+    src_med: str,
+    src_sub: str,
+    src_dim: str,
+    pub_dim: str,
+) -> tuple[float, str] | None:
+    """Resolve an approved cross-dimension physical conversion factor with water-class & uranium medium guards."""
+    nn = norm_text(src_name)
+    wq = ef_guards.classify_water_quality(src_name, src_cat)
+    if wq == "reclaimed":
+        return None
+    if wq == "saline":
+        if src_dim == "Mass" and pub_dim == "Volume":
+            return APPROVED_CROSS_DIM_CONVERSIONS[("water, saline", "Mass", "Volume")]
+        return None
+    if wq == "atmospheric":
+        if src_dim == "Mass" and pub_dim == "Volume":
+            return (0.001, "Atmospheric water density 1000 kg/m3 -> 0.001 m3/kg")
+        return None
+    # Uranium Mass -> Energy (560,000 MJ/kg) ONLY applies to ground resource extraction inputs (`94f485ec`, `af4664da`).
+    if nn == "uranium" and src_dim == "Mass" and pub_dim == "Energy":
+        if src_med == "resource" and src_sub == "ground":
+            return APPROVED_CROSS_DIM_CONVERSIONS[("uranium", "Mass", "Energy")]
+        return None
+    exact = APPROVED_CROSS_DIM_CONVERSIONS.get((nn, src_dim, pub_dim))
+    if exact is not None:
+        return exact
+    if wq == "fresh" and src_dim == "Mass" and pub_dim == "Volume":
+        return APPROVED_CROSS_DIM_CONVERSIONS[("water", "Mass", "Volume")]
+    return None
+
+
+def resolve_single_uslci_ef(
+    *,
+    fid: str,
+    src_name: str,
+    src_cat: str,
+    src_cas: str,
+    src_dim: str,
+    freq: int,
+    pub_by_id: Mapping[str, dict[str, Any]],
+    pub_by_cas_med: Mapping[tuple[str, str], list[dict[str, Any]]],
+    pub_by_name_med: Mapping[tuple[str, str], list[dict[str, Any]]],
+    pub_by_med_dim: Mapping[tuple[str, str], list[dict[str, Any]]],
+    v6: Mapping[str, Any] | None = None,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None, dict[str, Any] | None]:
+    """Resolve one USLCI elementary flow -> `(decision_or_none, ai_queue_or_none, fix_log_or_none)`."""
+    src_med, src_sub = parse_medium_and_sub(src_cat, src_name)
+    src_orig = origin_tag(src_name)
+    norm_cat = src_cat.strip().lower()
+
+    def _build_decision(
+        cand: dict[str, Any],
+        *,
+        tier: str,
+        unit_multiplier: float = 1.0,
+        unit_conv_rationale: str = "",
+        repaired_from_v6: str = "",
+    ) -> dict[str, Any]:
+        target_dir = "Output" if ef_guards.is_land_transformation_to(src_name, cand["base_name"], cand["cls_str"]) else ""
+        rec: dict[str, Any] = {
+            "source_flow_id": fid,
+            "source_name": src_name,
+            "source_category": src_cat,
+            "source_cas": src_cas,
+            "source_dim": src_dim,
+            "usage_exchanges": freq,
+            "decision": "reuse_existing_reference",
+            "tier": tier,
+            "canonical_id": cand["id"],
+            "canonical_version": cand["version"],
+            "canonical_name": cand["base_name"],
+            "canonical_dim": cand["dim"],
+            "unit_multiplier": unit_multiplier,
+            "lcia_hits": cand["lcia_hits"],
+        }
+        if target_dir:
+            rec["target_exchange_direction"] = target_dir
+        if unit_conv_rationale:
+            rec["unit_conv_rationale"] = unit_conv_rationale
+        if repaired_from_v6:
+            rec["repaired_from_v6"] = repaired_from_v6
+        return rec
+
+    def _pick_best(pool: list[dict[str, Any]], target_dim: str) -> dict[str, Any] | None:
+        filtered = [
+            c
+            for c in pool
+            if c["dim"] == target_dim
+            and is_candidate_guard_compatible(src_name, src_cat, src_cas, src_med, src_orig, c)
+        ]
+        if not filtered:
+            return None
+        filtered.sort(key=lambda c: rank_candidate(src_name, src_sub, src_orig, c, src_med=src_med), reverse=True)
+        return filtered[0]
+
+    # Tier 0: Direct UUID match in public st=100 (same med, dim, origin, water/risk guards)
+    if fid in pub_by_id:
+        cand = pub_by_id[fid]
+        if (
+            cand["med"] == src_med
+            and cand["dim"] == src_dim
+            and is_candidate_guard_compatible(src_name, src_cat, src_cas, src_med, src_orig, cand)
+        ):
+            return _build_decision(cand, tier="tier0_direct_uuid"), None, None
+
+    # Tier 0b (C-11(4)): Canonical EF 3.1 land-use occupation mapping by FEDEFL category (Area*time)
+    if src_name.strip().lower() == "land use" and src_dim == "Area*time" and norm_cat in USLCI_LAND_OCCUPATION_BY_CATEGORY:
+        tgt_name, tgt_uuid = USLCI_LAND_OCCUPATION_BY_CATEGORY[norm_cat]
+        cand = pub_by_id.get(tgt_uuid)
+        if cand is None:
+            cand = _pick_best(pub_by_name_med.get((norm_text(tgt_name), "resource"), []), "Area*time")
+        if cand is not None and cand["dim"] == "Area*time":
+            return _build_decision(cand, tier="tier0b_canonical_ef31_land_occupation"), None, None
+
+    # Tier 0c (C-11(4) + C-10): Canonical EF 3.1 `Transformation, from/to ...` (Area) mapping
+    if src_dim == "Area" and src_name.strip().lower().startswith(("transformation, from ", "transformation, to ")):
+        stripped = src_name.strip().lower()[len("transformation, "):].strip()
+        cand = _pick_best(pub_by_name_med.get((norm_text(stripped), "resource"), []), "Area")
+        if cand is not None:
+            return _build_decision(cand, tier="tier0c_canonical_ef31_land_transformation"), None, None
+
+    # Tier 0d (C-11(3)): Air resource CO2 uptake -> canonical biogenic `da174fac`
+    if src_med == "resource" and src_sub == "air" and is_carbon_ghg(src_name, src_cas) and src_orig in ("unqualified", "biogenic"):
+        cand = pub_by_id.get(PUBLIC_CO2_UPTAKE_BIOGENIC_ID)
+        if cand is not None and cand["dim"] == src_dim:
+            v6_old = str(v6.get("canonical_flow_id") or "") if v6 else ""
+            fix = (
+                {
+                    "source_flow_id": fid,
+                    "source_name": src_name,
+                    "source_category": src_cat,
+                    "usage_exchanges": freq,
+                    "rejected_reason": "c11_co2_uptake_biogenic_routing",
+                    "old_canonical_id": v6_old,
+                    "new_canonical_id": cand["id"],
+                    "new_canonical_version": cand["version"],
+                    "new_canonical_name": cand["base_name"],
+                    "new_lcia_hits": cand["lcia_hits"],
+                }
+                if v6_old and v6_old.lower() != cand["id"]
+                else None
+            )
+            return _build_decision(cand, tier="tier0d_co2_uptake_biogenic"), None, fix
+
+    # Tier 1: Carry forward verified decisions-v6 ONLY IF it passes ALL A-P0-1/water/medium/dimension/risk guards!
+    v6_rejected_reason = None
+    if v6 and str(v6.get("decision") or v6.get("identity_decision")) == "reuse_existing_reference":
+        cid = str(v6.get("canonical_flow_id") or (v6.get("canonical") or {}).get("ref_object_id") or "").lower()
+        cand = pub_by_id.get(cid)
+        if not cand:
+            v6_rejected_reason = "canonical_not_in_public_st100"
+        elif cand["med"] != src_med:
+            v6_rejected_reason = f"medium_mismatch:{src_med}->{cand['med']}"
+        elif not is_water_match_compatible(src_name, src_cat, cand):
+            v6_rejected_reason = f"c11_water_purity_mismatch:{src_name}({src_cat})->{cand['id']}({cand['base_name']})"
+        elif not is_candidate_guard_compatible(src_name, src_cat, src_cas, src_med, src_orig, cand):
+            v6_rejected_reason = f"a_p0_1_or_risk_guard_mismatch:{src_orig}->{cand['orig']}({cand['base_name']})"
+        elif cand["dim"] != src_dim:
+            conv = _match_approved_cross_dim_conversion(src_name, src_cat, src_med, src_sub, src_dim, cand["dim"])
+            if conv:
+                return (
+                    _build_decision(
+                        cand,
+                        tier="tier1_v6_verified_with_unit_conv",
+                        unit_multiplier=conv[0],
+                        unit_conv_rationale=conv[1],
+                    ),
+                    None,
+                    None,
+                )
+            v6_rejected_reason = f"unapproved_dim_mismatch:{src_dim}->{cand['dim']}({cand['base_name']})"
+        else:
+            if is_carbon_ghg(src_name, src_cas) and cand["lcia_hits"] == 0 and src_med != "resource":
+                v6_rejected_reason = f"ghg_zero_lcia_hits_upgrade({cand['base_name']})"
+            else:
+                return _build_decision(cand, tier="tier1_v6_verified"), None, None
+
+    # Tier 2: Deterministic CAS + Medium + Dimension + Origin/Water/Risk match
+    best = None
+    matched_tier = None
+    if src_cas and (src_cas, src_med) in pub_by_cas_med:
+        best = _pick_best(pub_by_cas_med[(src_cas, src_med)], src_dim)
+        if best:
+            src_toks = set(norm_text(src_name).split())
+            pub_toks = set(best["norm_name"].split())
+            if is_carbon_ghg(src_name, src_cas) or (src_toks & pub_toks) or best["cas"] == src_cas:
+                matched_tier = "tier2_det_cas_med_dim"
+
+    # Tier 3: Deterministic Normalized Name + Medium + Dimension + Origin/Water/Risk match
+    if not best:
+        nn = norm_text(src_name)
+        alt_names = [nn]
+        if src_orig == "biogenic":
+            alt_names.append(norm_text(src_name.replace("biogenic", "").strip(" ,;")) + " biogenic")
+        elif is_carbon_ghg(src_name, src_cas) and src_orig == "unqualified":
+            if src_med == "resource":
+                alt_names.insert(0, nn + " biogenic")
+            else:
+                alt_names.insert(0, nn + " fossil")
+        for an in alt_names:
+            if (an, src_med) in pub_by_name_med:
+                best = _pick_best(pub_by_name_med[(an, src_med)], src_dim)
+                if best:
+                    matched_tier = "tier3_det_name_med_dim"
+                    break
+
+    # Tier 3b: Approved physical cross-dimension match (fresh/saline/atmospheric water Mass->Volume; Uranium resource/ground Mass->Energy 560,000 MJ/kg)
+    if not best:
+        nn = norm_text(src_name)
+        wq = ef_guards.classify_water_quality(src_name, src_cat)
+        target_dims: list[str] = []
+        if wq in ("fresh", "saline", "atmospheric") and src_dim == "Mass":
+            target_dims.append("Volume")
+        elif nn == "uranium" and src_dim == "Mass" and src_med == "resource" and src_sub == "ground":
+            target_dims.append("Energy")
+        elif nn == "hydrogen" and src_dim == "Energy":
+            target_dims.append("Mass")
+        for pd in target_dims:
+            conv = _match_approved_cross_dim_conversion(src_name, src_cat, src_med, src_sub, src_dim, pd)
+            if not conv:
+                continue
+            pool: list[dict[str, Any]] = []
+            if src_cas:
+                pool.extend(pub_by_cas_med.get((src_cas, src_med), []))
+            if wq == "saline":
+                for kname in ("sea water", "water salt sole", "water"):
+                    pool.extend(pub_by_name_med.get((kname, src_med), []))
+            elif wq == "atmospheric":
+                for kname in ("water in air", "green water", "water"):
+                    pool.extend(pub_by_name_med.get((kname, src_med), []))
+            else:
+                pool.extend(pub_by_name_med.get((nn, src_med), []))
+                if wq == "fresh":
+                    pool.extend(pub_by_name_med.get(("water", src_med), []))
+                    pool.extend(pub_by_name_med.get(("freshwater", src_med), []))
+            cand_cd = _pick_best(pool, pd)
+            if cand_cd:
+                fix = None
+                if v6_rejected_reason:
+                    fix = {
+                        "source_flow_id": fid,
+                        "source_name": src_name,
+                        "source_category": src_cat,
+                        "usage_exchanges": freq,
+                        "rejected_reason": v6_rejected_reason,
+                        "old_canonical_id": str(v6.get("canonical_flow_id") or "") if v6 else "",
+                        "new_canonical_id": cand_cd["id"],
+                        "new_canonical_version": cand_cd["version"],
+                        "new_canonical_name": cand_cd["base_name"],
+                        "new_lcia_hits": cand_cd["lcia_hits"],
+                    }
+                return (
+                    _build_decision(
+                        cand_cd,
+                        tier="tier3b_approved_cross_dim_conv",
+                        unit_multiplier=conv[0],
+                        unit_conv_rationale=conv[1],
+                        repaired_from_v6=v6_rejected_reason or "",
+                    ),
+                    None,
+                    fix,
+                )
+
+    if best and matched_tier:
+        fix = None
+        if v6_rejected_reason:
+            fix = {
+                "source_flow_id": fid,
+                "source_name": src_name,
+                "source_category": src_cat,
+                "usage_exchanges": freq,
+                "rejected_reason": v6_rejected_reason,
+                "old_canonical_id": str(v6.get("canonical_flow_id") or "") if v6 else "",
+                "new_canonical_id": best["id"],
+                "new_canonical_version": best["version"],
+                "new_canonical_name": best["base_name"],
+                "new_lcia_hits": best["lcia_hits"],
+            }
+        return _build_decision(best, tier=matched_tier, repaired_from_v6=v6_rejected_reason or ""), None, fix
+
+    # Tier 4: Export to AI matching / private mint review queue with top-8 ranked guard-compatible candidates
+    fix = None
+    if v6_rejected_reason:
+        fix = {
+            "source_flow_id": fid,
+            "source_name": src_name,
+            "source_category": src_cat,
+            "usage_exchanges": freq,
+            "rejected_reason": v6_rejected_reason,
+            "old_canonical_id": str(v6.get("canonical_flow_id") or "") if v6 else "",
+            "new_canonical_id": "AI_OR_PRIVATE_QUEUE",
+            "new_canonical_version": "",
+            "new_canonical_name": "",
+            "new_lcia_hits": 0,
+        }
+    src_toks = {t for t in norm_text(src_name).split() if len(t) >= 3}
+    scored_cands = []
+    for c in pub_by_med_dim.get((src_med, src_dim), []):
+        if not is_candidate_guard_compatible(src_name, src_cat, src_cas, src_med, src_orig, c):
+            continue
+        ctoks = {t for t in c["norm_name"].split() if len(t) >= 3}
+        inter = len(src_toks & ctoks)
+        if inter == 0:
+            continue
+        jacc = inter / max(len(src_toks | ctoks), 1)
+        scored_cands.append((round(jacc, 4), inter, 1 if c["sub"] == src_sub else 0, c["lcia_hits"], c))
+    scored_cands.sort(key=lambda x: (x[0], x[1], x[2], x[3]), reverse=True)
+    top8 = [
+        {
+            "id": c["id"],
+            "version": c["version"],
+            "base_name": c["base_name"],
+            "cas": c["cas"],
+            "sub": c["sub"],
+            "dim": c["dim"],
+            "lcia_hits": c["lcia_hits"],
+            "jaccard": jacc,
+        }
+        for jacc, _, _, _, c in scored_cands[:8]
+    ]
+    ai_row = {
+        "source_flow_id": fid,
+        "source_name": src_name,
+        "source_category": src_cat,
+        "source_cas": src_cas,
+        "source_med": src_med,
+        "source_sub": src_sub,
+        "source_dim": src_dim,
+        "source_orig": src_orig,
+        "usage_exchanges": freq,
+        "v6_rejected_reason": v6_rejected_reason or "",
+        "top_candidates": top8,
+    }
+    return None, ai_row, fix
 
 
 def main() -> None:
@@ -310,12 +784,22 @@ def main() -> None:
             if r.get("flow_type") != "Elementary flow":
                 continue
             fid = r["id"].lower()
-            bn = get_en(r.get("base_name"))
+            bn = ef_guards.unescape_synonym_text(get_en(r.get("base_name")))
             cls_str = json.dumps(r.get("classification") or "")
-            med, sub = parse_medium_and_sub(cls_str)
+            med, sub = parse_medium_and_sub(cls_str, bn)
             dim = fp_dim_from_pub_meta(r)
             cas = clean_cas(r.get("cas"))
             orig = origin_tag(bn)
+            syns_raw = r.get("synonyms")
+            clean_syns: list[str] = []
+            if isinstance(syns_raw, str):
+                clean_syns = ef_guards.parse_clean_synonyms(syns_raw)
+            elif isinstance(syns_raw, dict):
+                clean_syns = ef_guards.parse_clean_synonyms(str(syns_raw.get("#text") or ""))
+            elif isinstance(syns_raw, list):
+                for s_item in syns_raw:
+                    if isinstance(s_item, dict) and str(s_item.get("@xml:lang", "")).lower() == "en":
+                        clean_syns.extend(ef_guards.parse_clean_synonyms(str(s_item.get("#text") or "")))
             entry = {
                 "id": fid,
                 "version": r["version"],
@@ -328,6 +812,7 @@ def main() -> None:
                 "orig": orig,
                 "lcia_hits": lcia_hit_count.get(fid, 0),
                 "cls_str": cls_str,
+                "clean_synonyms": clean_syns,
             }
             # Keep highest version per UUID
             prev = pub_by_id.get(fid)
@@ -359,29 +844,11 @@ def main() -> None:
             if (e.get("flow") or {}).get("flowType") == "ELEMENTARY_FLOW":
                 used_freq[e["flow"]["@id"].lower()] += 1
 
-    # 5. Resolve every used elementary flow
+    # 5. Resolve every used elementary flow via C-10 / C-11 / EF-03..EF-16 hardened resolver
     decisions: list[dict[str, Any]] = []
     ai_queue: list[dict[str, Any]] = []
     fixes_log: list[dict[str, Any]] = []
     stats: Counter[str] = Counter()
-
-    def pick_best_from_pool(
-        pool: list[dict[str, Any]],
-        src_name: str,
-        src_cas: str,
-        src_sub: str,
-        src_dim: str,
-        src_orig: str,
-    ) -> dict[str, Any] | None:
-        filtered = [
-            c
-            for c in pool
-            if c["dim"] == src_dim and origin_compatible(src_name, src_cas, src_orig, c["orig"])
-        ]
-        if not filtered:
-            return None
-        filtered.sort(key=lambda c: rank_candidate(src_name, src_sub, src_orig, c), reverse=True)
-        return filtered[0]
 
     for p in sorted(glob.glob(str(src_dir / "flows/*.json"))):
         fdoc = json.load(open(p, encoding="utf-8"))
@@ -393,253 +860,34 @@ def main() -> None:
         src_name = str(fdoc.get("name") or "").strip()
         src_cat = str(fdoc.get("category") or "").strip()
         src_cas = clean_cas(fdoc.get("cas"))
-        src_med, src_sub = parse_medium_and_sub(src_cat)
         src_dim = fp_dim_from_olca_flow(fdoc)
-        src_orig = origin_tag(src_name)
         freq = used_freq[fid]
 
-        # Tier 0: Direct UUID match in public st=100 (same med, dim, origin)
-        if fid in pub_by_id:
-            cand = pub_by_id[fid]
-            if cand["med"] == src_med and cand["dim"] == src_dim and origin_compatible(src_name, src_cas, src_orig, cand["orig"]):
-                stats["tier0_direct_uuid"] += 1
-                decisions.append({
-                    "source_flow_id": fid,
-                    "source_name": src_name,
-                    "source_category": src_cat,
-                    "source_cas": src_cas,
-                    "source_dim": src_dim,
-                    "usage_exchanges": freq,
-                    "decision": "reuse_existing_reference",
-                    "tier": "tier0_direct_uuid",
-                    "canonical_id": cand["id"],
-                    "canonical_version": cand["version"],
-                    "canonical_name": cand["base_name"],
-                    "canonical_dim": cand["dim"],
-                    "unit_multiplier": 1.0,
-                    "lcia_hits": cand["lcia_hits"],
-                })
-                continue
-
-        # Tier 1: Carry forward verified decisions-v6 ONLY IF it passes ALL A-P0-1/medium/dimension guards!
-        v6 = v6_by_src.get(fid)
-        v6_rejected_reason = None
-        if v6 and str(v6.get("decision") or v6.get("identity_decision")) == "reuse_existing_reference":
-            cid = str(v6.get("canonical_flow_id") or (v6.get("canonical") or {}).get("ref_object_id") or "").lower()
-            cand = pub_by_id.get(cid)
-            if not cand:
-                v6_rejected_reason = "canonical_not_in_public_st100"
-            elif cand["med"] != src_med:
-                v6_rejected_reason = f"medium_mismatch:{src_med}->{cand['med']}"
-            elif not origin_compatible(src_name, src_cas, src_orig, cand["orig"]):
-                v6_rejected_reason = f"a_p0_1_origin_mismatch:{src_orig}->{cand['orig']}({cand['base_name']})"
-            elif cand["dim"] != src_dim:
-                # Check if approved physical conversion OR better same-dimension match exists!
-                conv = APPROVED_CROSS_DIM_CONVERSIONS.get((norm_text(src_name), src_dim, cand["dim"]))
-                if not conv:
-                    # Also check prefix match for Water, ...
-                    for (npref, sd, pd), cval in APPROVED_CROSS_DIM_CONVERSIONS.items():
-                        if norm_text(src_name).startswith(npref) and sd == src_dim and pd == cand["dim"]:
-                            conv = cval
-                            break
-                if conv:
-                    stats["tier1_v6_verified_with_unit_conv"] += 1
-                    decisions.append({
-                        "source_flow_id": fid,
-                        "source_name": src_name,
-                        "source_category": src_cat,
-                        "source_cas": src_cas,
-                        "source_dim": src_dim,
-                        "usage_exchanges": freq,
-                        "decision": "reuse_existing_reference",
-                        "tier": "tier1_v6_verified_with_unit_conv",
-                        "canonical_id": cand["id"],
-                        "canonical_version": cand["version"],
-                        "canonical_name": cand["base_name"],
-                        "canonical_dim": cand["dim"],
-                        "unit_multiplier": conv[0],
-                        "unit_conv_rationale": conv[1],
-                        "lcia_hits": cand["lcia_hits"],
-                    })
-                    continue
-                v6_rejected_reason = f"unapproved_dim_mismatch:{src_dim}->{cand['dim']}({cand['base_name']})"
-            else:
-                # Extra check: if unqualified CO2/CH4/CO matched an unqualified/non-LCIA flow when a fossil LCIA-hit flow exists, upgrade!
-                if is_carbon_ghg(src_name, src_cas) and cand["lcia_hits"] == 0:
-                    v6_rejected_reason = f"ghg_zero_lcia_hits_upgrade({cand['base_name']})"
-                else:
-                    stats["tier1_v6_verified"] += 1
-                    decisions.append({
-                        "source_flow_id": fid,
-                        "source_name": src_name,
-                        "source_category": src_cat,
-                        "source_cas": src_cas,
-                        "source_dim": src_dim,
-                        "usage_exchanges": freq,
-                        "decision": "reuse_existing_reference",
-                        "tier": "tier1_v6_verified",
-                        "canonical_id": cand["id"],
-                        "canonical_version": cand["version"],
-                        "canonical_name": cand["base_name"],
-                        "canonical_dim": cand["dim"],
-                        "unit_multiplier": 1.0,
-                        "lcia_hits": cand["lcia_hits"],
-                    })
-                    continue
-
-        # Tier 2: Deterministic CAS + Medium + Dimension + Origin match
-        best = None
-        matched_tier = None
-        if src_cas and (src_cas, src_med) in pub_by_cas_med:
-            best = pick_best_from_pool(pub_by_cas_med[(src_cas, src_med)], src_name, src_cas, src_sub, src_dim, src_orig)
-            if best:
-                # Guard: verify name isn't an unrelated chemical sharing a bad CAS (unless carbon GHG / exact CAS)
-                src_toks = set(norm_text(src_name).split())
-                pub_toks = set(best["norm_name"].split())
-                if is_carbon_ghg(src_name, src_cas) or (src_toks & pub_toks) or best["cas"] == src_cas:
-                    matched_tier = "tier2_det_cas_med_dim"
-
-        # Tier 3: Deterministic Normalized Name + Medium + Dimension + Origin match
-        if not best:
-            nn = norm_text(src_name)
-            # Also try stripped ", biogenic" / ", fossil" for exact name lookup
-            alt_names = [nn]
-            if src_orig == "biogenic":
-                alt_names.append(norm_text(src_name.replace("biogenic", "").strip(" ,;")) + " biogenic")
-            elif is_carbon_ghg(src_name, src_cas) and src_orig == "unqualified":
-                alt_names.insert(0, nn + " fossil")
-            for an in alt_names:
-                if (an, src_med) in pub_by_name_med:
-                    best = pick_best_from_pool(pub_by_name_med[(an, src_med)], src_name, src_cas, src_sub, src_dim, src_orig)
-                    if best:
-                        matched_tier = "tier3_det_name_med_dim"
-                        break
-
-        # Tier 3b: Approved physical cross-dimension match (e.g., Water Mass kg -> public Water Volume m3 * 0.001)
-        if not best:
-            nn = norm_text(src_name)
-            for (npref, sd, pd), (mult, rationale) in APPROVED_CROSS_DIM_CONVERSIONS.items():
-                if sd == src_dim and (nn == npref or nn.startswith(npref + " ")):
-                    pool = pub_by_cas_med.get((src_cas, src_med), []) if src_cas else []
-                    if not pool:
-                        pool = pub_by_name_med.get((npref, src_med), []) + pub_by_name_med.get((nn, src_med), [])
-                    cand_cd = pick_best_from_pool(pool, src_name, src_cas, src_sub, pd, src_orig)
-                    if cand_cd:
-                        stats["tier3b_approved_cross_dim_conv"] += 1
-                        decisions.append({
-                            "source_flow_id": fid,
-                            "source_name": src_name,
-                            "source_category": src_cat,
-                            "source_cas": src_cas,
-                            "source_dim": src_dim,
-                            "usage_exchanges": freq,
-                            "decision": "reuse_existing_reference",
-                            "tier": "tier3b_approved_cross_dim_conv",
-                            "canonical_id": cand_cd["id"],
-                            "canonical_version": cand_cd["version"],
-                            "canonical_name": cand_cd["base_name"],
-                            "canonical_dim": cand_cd["dim"],
-                            "unit_multiplier": mult,
-                            "unit_conv_rationale": rationale,
-                            "lcia_hits": cand_cd["lcia_hits"],
-                        })
-                        best = cand_cd
-                        matched_tier = "DONE_CROSS_DIM"
-                        break
-
-        if matched_tier == "DONE_CROSS_DIM":
-            continue
-
-        if best and matched_tier:
-            if v6_rejected_reason:
+        dec, ai_row, fix_row = resolve_single_uslci_ef(
+            fid=fid,
+            src_name=src_name,
+            src_cat=src_cat,
+            src_cas=src_cas,
+            src_dim=src_dim,
+            freq=freq,
+            pub_by_id=pub_by_id,
+            pub_by_cas_med=pub_by_cas_med,
+            pub_by_name_med=pub_by_name_med,
+            pub_by_med_dim=pub_by_med_dim,
+            v6=v6_by_src.get(fid),
+        )
+        if fix_row is not None:
+            fixes_log.append(fix_row)
+            if dec is not None:
                 stats["v6_repaired_deterministically"] += 1
-                old_cid = str(v6.get("canonical_flow_id") or "") if v6 else ""
-                fixes_log.append({
-                    "source_flow_id": fid,
-                    "source_name": src_name,
-                    "source_category": src_cat,
-                    "usage_exchanges": freq,
-                    "rejected_reason": v6_rejected_reason,
-                    "old_canonical_id": old_cid,
-                    "new_canonical_id": best["id"],
-                    "new_canonical_version": best["version"],
-                    "new_canonical_name": best["base_name"],
-                    "new_lcia_hits": best["lcia_hits"],
-                })
-            stats[matched_tier] += 1
-            decisions.append({
-                "source_flow_id": fid,
-                "source_name": src_name,
-                "source_category": src_cat,
-                "source_cas": src_cas,
-                "source_dim": src_dim,
-                "usage_exchanges": freq,
-                "decision": "reuse_existing_reference",
-                "tier": matched_tier,
-                "canonical_id": best["id"],
-                "canonical_version": best["version"],
-                "canonical_name": best["base_name"],
-                "canonical_dim": best["dim"],
-                "unit_multiplier": 1.0,
-                "lcia_hits": best["lcia_hits"],
-                "repaired_from_v6": v6_rejected_reason or "",
-            })
-            continue
-
-        # Tier 4: Export to AI matching / private mint review queue with top-8 ranked candidates
-        if v6_rejected_reason:
-            stats["v6_rejected_to_ai_queue"] += 1
-            fixes_log.append({
-                "source_flow_id": fid,
-                "source_name": src_name,
-                "source_category": src_cat,
-                "usage_exchanges": freq,
-                "rejected_reason": v6_rejected_reason,
-                "old_canonical_id": str(v6.get("canonical_flow_id") or "") if v6 else "",
-                "new_canonical_id": "AI_OR_PRIVATE_QUEUE",
-                "new_canonical_version": "",
-                "new_canonical_name": "",
-                "new_lcia_hits": 0,
-            })
-        src_toks = {t for t in norm_text(src_name).split() if len(t) >= 3}
-        scored_cands = []
-        for c in pub_by_med_dim.get((src_med, src_dim), []):
-            if not origin_compatible(src_name, src_cas, src_orig, c["orig"]):
-                continue
-            ctoks = {t for t in c["norm_name"].split() if len(t) >= 3}
-            inter = len(src_toks & ctoks)
-            if inter == 0:
-                continue
-            jacc = inter / max(len(src_toks | ctoks), 1)
-            scored_cands.append((round(jacc, 4), inter, 1 if c["sub"] == src_sub else 0, c["lcia_hits"], c))
-        scored_cands.sort(key=lambda x: (x[0], x[1], x[2], x[3]), reverse=True)
-        top8 = [
-            {
-                "id": c["id"],
-                "version": c["version"],
-                "base_name": c["base_name"],
-                "cas": c["cas"],
-                "sub": c["sub"],
-                "dim": c["dim"],
-                "lcia_hits": c["lcia_hits"],
-                "jaccard": jacc,
-            }
-            for jacc, _, _, _, c in scored_cands[:8]
-        ]
-        stats["tier4_ai_or_private_queue"] += 1
-        ai_queue.append({
-            "source_flow_id": fid,
-            "source_name": src_name,
-            "source_category": src_cat,
-            "source_cas": src_cas,
-            "source_med": src_med,
-            "source_sub": src_sub,
-            "source_dim": src_dim,
-            "source_orig": src_orig,
-            "usage_exchanges": freq,
-            "v6_rejected_reason": v6_rejected_reason or "",
-            "top_candidates": top8,
-        })
+            else:
+                stats["v6_rejected_to_ai_queue"] += 1
+        if dec is not None:
+            stats[dec["tier"]] += 1
+            decisions.append(dec)
+        elif ai_row is not None:
+            stats["tier4_ai_or_private_queue"] += 1
+            ai_queue.append(ai_row)
 
     with (out_dir / "ef_decisions_deterministic.jsonl").open("w", encoding="utf-8") as fh:
         for row in decisions:

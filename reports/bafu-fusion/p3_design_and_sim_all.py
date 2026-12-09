@@ -40,7 +40,9 @@ Then runs FULL-GRAPH Sim-All verification:
 
 from __future__ import annotations
 
+import argparse
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 import copy
 import csv
 from datetime import datetime, timezone
@@ -61,6 +63,7 @@ from scipy import sparse
 from scipy.sparse.linalg import splu
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+REPORTS_DIR = SCRIPT_DIR.parent
 FOUNDRY_ROOT = SCRIPT_DIR.parents[1]
 WS_ROOT = FOUNDRY_ROOT.parent
 WS_OUT = FOUNDRY_ROOT / ".foundry/workspaces/bafu-fusion-20261204"
@@ -77,13 +80,24 @@ os.environ.setdefault(
 )
 os.environ.setdefault("LCA_WORKSPACE_ROOT", str(WS_ROOT))
 
-for p in (str(SCRIPT_DIR), str(CONSOLE_ROOT / "workflows/database-change/contracts")):
+for p in (str(SCRIPT_DIR), str(REPORTS_DIR), str(CONSOLE_ROOT / "workflows/database-change/contracts")):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-import analyze_d4_d5_d6_matrix_lcia as d456  # noqa: E402
-import validate_matrix_readiness as vmr  # noqa: E402
-import validate_tidas_documents as vtd  # noqa: E402
+from _fusion_lib import ef_guards, verify  # noqa: E402
+
+try:
+    import analyze_d4_d5_d6_matrix_lcia as d456  # noqa: E402
+except ImportError:  # pragma: no cover - optional in standalone CI checkouts
+    d456 = None  # type: ignore[assignment]
+try:
+    import validate_matrix_readiness as vmr  # noqa: E402
+except ImportError:  # pragma: no cover - optional in standalone CI checkouts
+    vmr = None  # type: ignore[assignment]
+try:
+    import validate_tidas_documents as vtd  # noqa: E402
+except ImportError:  # pragma: no cover - optional in standalone CI checkouts
+    vtd = None  # type: ignore[assignment]
 
 BAFU_USER_ID = "dab05739-1a42-421b-8170-3b77146d1d64"
 CLEAN_IMPORT_TS = "2026-07-25T00:00:00.000Z"
@@ -370,6 +384,200 @@ R3_FOSSIL_LHV_TO_MJ: dict[tuple[str, str], tuple[float, str]] = {
     ("uranium", "kg"): (560000.0, "R3_LHV_uranium_560000_MJ_per_kg"),
 }
 
+# C-09: Explicit CF-gated (`is_ef31_char=True`) short-name / canonical rules for BAFU's 8 empty-CAS
+# high-GWP fluorinated gases + EF-03 split PFC families.
+# Every entry enforces `is_ef31_char=True` and blocks known uncharacterized / wrong-CAS EF 3.1 duplicates
+# (e.g., literal `CFC-113` CAS 26523-64-8, wrong-isomer `1,1,1-trichloroethane` CAS 79-00-5, unchar `FC-318`).
+FLUORINATED_GAS_CF_GATED_RULES: dict[str, dict[str, Any]] = {
+    "hfc-152a": {
+        "canonical_names": ("hfc-152a", "1,1-difluoroethane"),
+        "canonical_cas": "75-37-6",
+        "blocked_cas": frozenset(),
+        "blocked_uuids": frozenset(),
+    },
+    "hcfc-140": {
+        "canonical_names": ("hcfc-140",),
+        "canonical_cas": "71-55-6",
+        "blocked_cas": frozenset({"79-00-5"}),
+        "blocked_uuids": frozenset(),
+    },
+    "nf3": {
+        "canonical_names": ("nitrogen trifluoride", "nf3"),
+        "canonical_cas": "7783-54-2",
+        "blocked_cas": frozenset(),
+        "blocked_uuids": frozenset(),
+    },
+    "hfc-143": {
+        "canonical_names": ("hfc-143", "1,1,2-trifluoroethane"),
+        "canonical_cas": "430-66-0",
+        "blocked_cas": frozenset(),
+        "blocked_uuids": frozenset(),
+    },
+    "hcfc-124": {
+        "canonical_names": ("hcfc-124", "2-chloro-1,1,1,2-tetrafluoroethane"),
+        "canonical_cas": "2837-89-0",
+        "blocked_cas": frozenset(),
+        "blocked_uuids": frozenset(),
+    },
+    "cfc-113": {
+        # CRITICAL: MUST route to characterized 1,1,2-trichlorotrifluoroethane (76-13-1, GWP=6520, ODP=0.81),
+        # NEVER to uncharacterized literal `CFC-113` (26523-64-8)!
+        "canonical_names": ("1,1,2-trichlorotrifluoroethane",),
+        "canonical_cas": "76-13-1",
+        "blocked_cas": frozenset({"26523-64-8"}),
+        "blocked_uuids": frozenset(
+            {
+                "08a91e70-3ddc-11dd-98af-0050c2490048",
+                "08a91e70-3ddc-11dd-98b0-0050c2490048",
+                "08a91e70-3ddc-11dd-98b1-0050c2490048",
+                "08a91e70-3ddc-11dd-98b2-0050c2490048",
+                "3e4cdb6a-6556-11dd-ad8b-0800200c9a66",
+            }
+        ),
+    },
+    "cfc-114": {
+        "canonical_names": ("cfc-114", "1,2-dichlorotetrafluoroethane"),
+        "canonical_cas": "76-14-2",
+        "blocked_cas": frozenset(),
+        "blocked_uuids": frozenset(),
+    },
+    "hfc-245fa": {
+        "canonical_names": ("1,1,1,3,3-pentafluoropropane", "hfc-245fa"),
+        "canonical_cas": "460-73-1",
+        "blocked_cas": frozenset(),
+        "blocked_uuids": frozenset(),
+    },
+    "pfc-318": {
+        # CRITICAL: EF 3.1 `PFC-318` (GWP=10,200) lacks CAS; old `FC-318` (115-25-3) has NO CF!
+        "canonical_names": ("pfc-318",),
+        "canonical_cas": "",
+        "blocked_cas": frozenset(),
+        "blocked_uuids": frozenset(
+            {
+                "4d9a8790-3ddd-11dd-9359-0050c2490048",
+                "4d9a8790-3ddd-11dd-935a-0050c2490048",
+                "4d9a8790-3ddd-11dd-935b-0050c2490048",
+                "4d9a8790-3ddd-11dd-935c-0050c2490048",
+                "f2154a66-6555-11dd-ad8b-0800200c9a66",
+            }
+        ),
+    },
+    "pfc-218": {
+        "canonical_names": ("pfc-218",),
+        "canonical_cas": "",
+        "blocked_cas": frozenset(),
+        "blocked_uuids": frozenset(),
+    },
+    "pfc-31-10": {
+        "canonical_names": ("pfc-31-10",),
+        "canonical_cas": "",
+        "blocked_cas": frozenset(),
+        "blocked_uuids": frozenset(),
+    },
+    "pfc-41-12": {
+        "canonical_names": ("pfc-41-12",),
+        "canonical_cas": "",
+        "blocked_cas": frozenset(),
+        "blocked_uuids": frozenset(),
+    },
+    "pfc-51-14": {
+        "canonical_names": ("pfc-51-14",),
+        "canonical_cas": "",
+        "blocked_cas": frozenset(),
+        "blocked_uuids": frozenset(),
+    },
+}
+
+# Legacy retired ELCD flows that must NEVER be selected in BAFU T4 matching.
+BLOCKED_LEGACY_ELCD_UUIDS: frozenset[str] = frozenset(
+    {
+        "fe0acd60-3ddc-11dd-af57-0050c2490048",  # Deleted ELCD carbon dioxide@03.00.000 (CF=0)
+    }
+)
+
+# EF-05: Water `Nitrogen, organic bound` flows wrongly tagged with N2 CAS 7727-37-9.
+BLOCKED_EF05_N2_WRONG_CAS_UUIDS: frozenset[str] = frozenset(
+    {
+        "0dd1dfef-c22d-4c8d-b21e-5383eb58a2d5",
+        "1afb7a07-e05e-4e54-8a19-5605f8801696",
+        "3f1a4ec2-37f7-4db2-b91e-1d06d4df6df8",
+        "5774987a-dc75-470c-b62c-7e83de19b6fc",
+        "d34249fd-517f-4bb5-8a5c-c257254d13e1",
+    }
+)
+
+_FLUORO_SHORT_SUFFIX_RE = re.compile(
+    r"(?:,\s*|\b)(hfc-152a|hcfc-140|nf3|hfc-143|hcfc-124|cfc-113|cfc-114|hfc-245fa|pfc-318|fc-318|pfc-218|pfc-31-10|pfc-41-12|pfc-51-14)$",
+    re.IGNORECASE,
+)
+
+
+def detect_fluorinated_gas_rule_key(bafu_name: str, cas: str = "") -> str | None:
+    """Detect whether a BAFU elementary flow matches one of the CF-gated fluorinated gas / split-PFC rules."""
+    nl = norm_name(bafu_name)
+    nc = norm_cas(cas)
+    if nl in ("nitrogen trifluoride", "nitrogen fluoride") or nc == "7783-54-2":
+        return "nf3"
+    if nc == "115-25-3" or "octafluorocyclobutane" in nl or "butane, perfluorocyclo" in nl:
+        return "pfc-318"
+    if nc == "76-19-7" or "perfluoropropane" in nl:
+        return "pfc-218"
+    if nc == "355-25-9" or "perfluorobutane" in nl:
+        return "pfc-31-10"
+    if nc == "678-26-2" or "dodecafluoropentane" in nl:
+        return "pfc-41-12"
+    if nc == "355-42-0" or "perfluorohexane" in nl:
+        return "pfc-51-14"
+    m = _FLUORO_SHORT_SUFFIX_RE.search(nl)
+    if m:
+        key = m.group(1).lower()
+        return "pfc-318" if key == "fc-318" else key
+    return None
+
+
+def build_dataset_number_location_index(
+    src2026: Mapping[str, Mapping[str, Any]],
+) -> tuple[dict[str, str], dict[tuple[str, str], str]]:
+    """Build exact `dataset_number -> location` and `(dataset_number, norm_name) -> location` indexes (C-08)."""
+    locs_by_num: dict[str, set[str]] = defaultdict(set)
+    locs_by_num_name: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for rec in src2026.values():
+        ds_num = str(rec.get("dataset_number") or "").strip()
+        loc = str(rec.get("location") or "").strip()
+        name = norm_name(str(rec.get("name") or ""))
+        if not ds_num or not loc:
+            continue
+        locs_by_num[ds_num].add(loc)
+        if name:
+            locs_by_num_name[(ds_num, name)].add(loc)
+    ds_num_to_loc = {dn: next(iter(locs)) for dn, locs in locs_by_num.items() if len(locs) == 1}
+    ds_num_name_to_loc = {k: next(iter(locs)) for k, locs in locs_by_num_name.items() if len(locs) == 1}
+    return ds_num_to_loc, ds_num_name_to_loc
+
+
+def resolve_r13a_exchange_location(
+    sex: Mapping[str, Any],
+    *,
+    proc_loc: str,
+    ds_num_to_loc: Mapping[str, str],
+    ds_num_name_to_loc: Mapping[tuple[str, str], str] | None = None,
+) -> tuple[str, str]:
+    """Resolve R13-A exchange geography: explicit location -> `exchange@number -> dataset_number` -> `proc_loc or GLO`."""
+    orig_loc = str(sex.get("location") or "").strip()
+    if orig_loc:
+        return orig_loc, "exchange_location"
+    ex_num = str(sex.get("number") or "").strip()
+    ex_name = norm_name(str(sex.get("name") or ""))
+    if ex_num:
+        if ds_num_name_to_loc and ex_name:
+            hit = ds_num_name_to_loc.get((ex_num, ex_name))
+            if hit:
+                return hit, "dataset_number_name"
+        hit = ds_num_to_loc.get(ex_num)
+        if hit:
+            return hit, "dataset_number"
+    return (proc_loc or "GLO"), "proc_loc_fallback"
+
 
 def get_en(val: Any) -> str:
     if isinstance(val, str):
@@ -416,7 +624,17 @@ def norm_name(s: str) -> str:
 
 def generate_candidate_names(bafu_name: str, src_cat: str, src_subcat: str) -> list[str]:
     nl = norm_name(bafu_name)
+    cat_l = norm_name(src_cat)
     out: list[str] = []
+    # C-09: Unqualified air-emission Carbon dioxide -> prefer characterized `carbon dioxide (fossil)`;
+    # resource-from-air Carbon dioxide -> prefer `carbon dioxide (biogenic)`.
+    if nl == "carbon dioxide":
+        if "resource" in cat_l:
+            out.extend(["carbon dioxide (biogenic)", "carbon dioxide"])
+        elif "air" in cat_l:
+            out.extend(["carbon dioxide (fossil)", "carbon dioxide"])
+    elif nl == "carbon dioxide, in air" and "resource" in cat_l:
+        out.extend(["carbon dioxide (biogenic)", "carbon dioxide"])
     # Normalize BAFU water elementary flow names with "/m3" or trailing ", <GEO>" codes
     if nl.startswith("water, ") or nl == "water":
         w_clean = re.sub(r"/m3$", "", nl).strip()
@@ -565,9 +783,10 @@ def set_flow_ref_fp(doc: dict[str, Any], new_fp_id: str, new_fp_ver: str, new_fp
 
 def load_ilcd_elementary_category_lookup() -> dict[tuple[int, str], tuple[str, str]]:
     """Load exact valid (@level, text_lower) -> (@catId, exact_text) from tidas_flows_elementary_category.json."""
-    schema = json.loads(
-        (WS_ROOT / "tidas-toolkit/assets/tidas/schemas/tidas_flows_elementary_category.json").read_text(encoding="utf-8")
-    )
+    schema_path = WS_ROOT / "tidas-toolkit/assets/tidas/schemas/tidas_flows_elementary_category.json"
+    if not schema_path.is_file():
+        return {}
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
     out: dict[tuple[int, str], tuple[str, str]] = {}
     for item in schema.get("oneOf", []):
         props = item.get("properties") or {}
@@ -580,6 +799,298 @@ def load_ilcd_elementary_category_lookup() -> dict[tuple[int, str], tuple[str, s
 
 
 ILCD_EF_CAT_LOOKUP = load_ilcd_elementary_category_lookup()
+
+
+def score_bafu_public_candidate(
+    cand: Mapping[str, Any],
+    *,
+    bafu_fp: str,
+    bafu_unit: str,
+    bafu_dir: str,
+    bafu_en: str,
+    char_platform_pairs: set[tuple[str, str]],
+) -> tuple[int, float, str] | None:
+    """Return `(priority_score, unit_scale_factor_from_src_to_pub, scale_rule)` or None if incompatible FP."""
+    pub_fp = str(cand.get("fp_id") or "")
+    pub_unit = str(cand.get("ref_unit") or "")
+    scale = 1.0
+    scale_rule = "exact_fp_1to1"
+    if pub_fp == bafu_fp:
+        if bafu_unit == "Bq" and pub_unit == "kBq":
+            scale = 0.001
+            scale_rule = "R3_Bq_to_kBq_div1000"
+        elif bafu_unit == "km" and pub_unit == "m":
+            scale = 1000.0
+            scale_rule = "R3_km_to_m_x1000"
+        elif bafu_unit == "kWh" and pub_unit == "MJ":
+            scale = 3.6
+            scale_rule = "R3_kWh_to_MJ_x3.6"
+    elif bafu_fp == FP_MASS and pub_fp == FP_VOLUME and "water" in bafu_en.lower():
+        scale = 0.001
+        scale_rule = "R3_water_kg_to_m3_div1000"
+    elif bafu_fp == FP_VOLUME and pub_fp == FP_MASS and "water" in bafu_en.lower():
+        scale = 1000.0
+        scale_rule = "R3_water_m3_to_kg_x1000"
+    elif (norm_name(bafu_en), bafu_unit) in R3_FOSSIL_LHV_TO_MJ and pub_fp == FP_ENERGY_NCV:
+        scale, scale_rule = R3_FOSSIL_LHV_TO_MJ[(norm_name(bafu_en), bafu_unit)]
+    elif bafu_unit in ("m3", "Nm3") and pub_fp == FP_VOLUME:
+        scale = 1.0
+        scale_rule = "exact_volume_m3"
+    elif bafu_unit == "m2" and pub_fp == FP_AREA:
+        scale = 1.0
+        scale_rule = "exact_area_m2"
+    elif bafu_unit == "m2a" and pub_fp == FP_AREA_TIME:
+        scale = 1.0
+        scale_rule = "exact_area_time_m2a"
+    elif bafu_unit == "MJ" and pub_fp == FP_ENERGY_NCV:
+        scale = 1.0
+        scale_rule = "exact_energy_MJ"
+    elif bafu_unit == "kBq" and pub_fp == FP_RADIO:
+        scale = 1.0
+        scale_rule = "exact_radio_kBq"
+    elif bafu_unit == "Bq" and pub_fp == FP_RADIO:
+        scale = 0.001
+        scale_rule = "R3_Bq_to_kBq_div1000"
+    else:
+        return None
+
+    # C-10: `Transformation, to ...` maps to EF 3.1 `Output` land-transformation flows.
+    eff_dir = "OUTPUT" if ef_guards.is_land_transformation_to(bafu_en, str(cand.get("en") or ""), str(cand.get("comp") or "")) else bafu_dir.upper()
+    score = 0
+    if cand.get("is_nonreg_default"):
+        score += 1000
+    if (str(cand.get("id") or ""), eff_dir) in char_platform_pairs and cand.get("is_ef31_char"):
+        score += 500
+    elif cand.get("is_ef31_char"):
+        score += 300
+    elif cand.get("is_platform_char"):
+        score += 100
+    if pub_fp == bafu_fp:
+        score += 50
+    if norm_name(str(cand.get("en") or "")) == norm_name(bafu_en):
+        score += 20
+    return (score, scale, scale_rule)
+
+
+def _is_candidate_blocked(
+    cand: Mapping[str, Any],
+    *,
+    bafu_en: str,
+    cas: str,
+    risk_family: str | None,
+) -> bool:
+    """Block retired uncharacterized legacy ELCD flows, EF-05 N2 collisions, and unchar risk-family targets."""
+    cid = str(cand.get("id") or "").lower()
+    if cid in BLOCKED_LEGACY_ELCD_UUIDS:
+        return True
+    if ef_guards.is_legacy_uncharacterized_elcd_flow(
+        str(cand.get("version") or ""),
+        is_ef31_char=bool(cand.get("is_ef31_char")),
+        is_platform_char=bool(cand.get("is_platform_char")),
+    ):
+        return True
+    # EF-05 scientific guardrail: N2 (CAS 7727-37-9) must NEVER match `Nitrogen, organic bound` flows,
+    # and conversely BAFU `Nitrogen, organic bound` (polluted with CAS 7727-37-9 in EcoSpold1) must
+    # NEVER fall through via CAS 7727-37-9 onto `dinitrogen` (CF=0).
+    src_is_organic_bound_n = "organic bound" in norm_name(bafu_en)
+    cand_en_norm = norm_name(str(cand.get("en") or ""))
+    if norm_cas(cas) == ef_guards.SCIENTIFIC_GUARDRAIL_N2_CAS:
+        if src_is_organic_bound_n:
+            if "dinitrogen" in cand_en_norm or cand_en_norm == "nitrogen":
+                return True
+        else:
+            if cid in BLOCKED_EF05_N2_WRONG_CAS_UUIDS or "organic bound" in cand_en_norm:
+                return True
+    # EF-03 / EF-11..EF-15 risk families require EF 3.1 characterized targets (`is_ef31_char=True`).
+    if risk_family is not None and not bool(cand.get("is_ef31_char")):
+        return True
+    if ef_guards.classify_ef31_risk_family(str(cand.get("en") or ""), str(cand.get("cas") or "")) is not None and not bool(
+        cand.get("is_ef31_char")
+    ):
+        return True
+    return False
+
+
+def match_bafu_elementary_flow(
+    *,
+    bafu_en: str,
+    bafu_fp: str,
+    cas: str,
+    src_dir: str,
+    src_cat: str,
+    src_sub: str,
+    src_unit: str,
+    pub_by_name_comp: Mapping[tuple[str, str], list[dict[str, Any]]],
+    pub_by_cas_comp: Mapping[tuple[str, str], list[dict[str, Any]]],
+    pub_by_syn_comp: Mapping[tuple[str, str], list[dict[str, Any]]],
+    char_platform_pairs: set[tuple[str, str]],
+) -> dict[str, Any] | None:
+    """Deterministic C-09/C-10 hardened matcher for one BAFU elementary flow against public st=100 EF 3.1."""
+    src_dir_norm = (src_dir or "").strip().lower()
+    src_cat_norm = (src_cat or "").strip().lower()
+    src_sub_norm = (src_sub or "").strip().lower()
+    target_comps = ECOSPOLD1_TO_ILCD_COMPARTMENTS.get((src_dir_norm, src_cat_norm, src_sub_norm), [])
+    if not target_comps:
+        return None
+    cand_names = generate_candidate_names(bafu_en, src_cat_norm, src_sub_norm)
+    norm_src_cas = norm_cas(cas)
+    is_origin_sensitive = ef_guards.is_origin_sensitive_flow(bafu_en)
+    risk_family = ef_guards.classify_ef31_risk_family(bafu_en, norm_src_cas)
+    fluoro_key = detect_fluorinated_gas_rule_key(bafu_en, norm_src_cas)
+
+    best_hit: tuple[int, int, str, dict[str, Any], float, str] | None = None
+
+    # 0. C-09: Explicit CF-gated (`is_ef31_char=True`) fluorinated gas / split-PFC rule FIRST!
+    if fluoro_key is not None and fluoro_key in FLUORINATED_GAS_CF_GATED_RULES:
+        frule = FLUORINATED_GAS_CF_GATED_RULES[fluoro_key]
+        blocked_uuids = frule["blocked_uuids"]
+        blocked_cas = frule["blocked_cas"]
+        target_cas = norm_cas(frule["canonical_cas"])
+        for comp_idx, ilcd_comp in enumerate(target_comps):
+            comp_bonus = (10 - comp_idx) * 2000
+            pool: list[dict[str, Any]] = []
+            for cname in frule["canonical_names"]:
+                pool.extend(pub_by_name_comp.get((norm_name(cname), ilcd_comp), []))
+            if target_cas:
+                pool.extend(pub_by_cas_comp.get((target_cas, ilcd_comp), []))
+            seen_ids: set[str] = set()
+            for cand in pool:
+                cid = str(cand.get("id") or "").lower()
+                if cid in seen_ids:
+                    continue
+                seen_ids.add(cid)
+                if cid in blocked_uuids or norm_cas(cand.get("cas")) in blocked_cas:
+                    continue
+                if not bool(cand.get("is_ef31_char")):
+                    continue
+                if _is_candidate_blocked(cand, bafu_en=bafu_en, cas=norm_src_cas, risk_family="EF-03"):
+                    continue
+                scored = score_bafu_public_candidate(
+                    cand,
+                    bafu_fp=bafu_fp,
+                    bafu_unit=src_unit,
+                    bafu_dir=src_dir,
+                    bafu_en=bafu_en,
+                    char_platform_pairs=char_platform_pairs,
+                )
+                if scored is None:
+                    continue
+                sc, scale, srule = scored
+                total_sc = comp_bonus + sc + 500
+                if best_hit is None or total_sc > best_hit[0]:
+                    best_hit = (total_sc, comp_idx, f"T4_tier1_fluoro_cf_gated:{fluoro_key}", cand, scale, srule)
+        if best_hit is not None:
+            _, comp_idx, tier_name, cand, scale, srule = best_hit
+            return {
+                "comp_idx": comp_idx,
+                "tier_name": tier_name,
+                "cand": cand,
+                "scale": scale,
+                "scale_rule": srule,
+                "target_exchange_direction": "",
+            }
+
+    for comp_idx, ilcd_comp in enumerate(target_comps):
+        comp_bonus = (10 - comp_idx) * 2000
+
+        # 1. Exact name/alias + exact compartment (verifying CAS compatibility and legacy ELCD / risk-family guards)
+        for name_idx, cname in enumerate(cand_names):
+            for cand in pub_by_name_comp.get((cname, ilcd_comp), []):
+                if _is_candidate_blocked(cand, bafu_en=bafu_en, cas=norm_src_cas, risk_family=risk_family):
+                    continue
+                cand_cas = norm_cas(cand.get("cas"))
+                if norm_src_cas and cand_cas and norm_src_cas != cand_cas:
+                    continue
+                scored = score_bafu_public_candidate(
+                    cand,
+                    bafu_fp=bafu_fp,
+                    bafu_unit=src_unit,
+                    bafu_dir=src_dir,
+                    bafu_en=bafu_en,
+                    char_platform_pairs=char_platform_pairs,
+                )
+                if scored is None:
+                    continue
+                sc, scale, srule = scored
+                tier_name = (
+                    "T4_tier1_exact_name_cas_comp"
+                    if (name_idx == 0 and norm_src_cas and cand_cas == norm_src_cas)
+                    else ("T4_tier1_exact_name_comp" if name_idx == 0 else "T4_tier2_canonical_alias_comp")
+                )
+                total_sc = (
+                    comp_bonus
+                    + sc
+                    + (200 if name_idx == 0 else 150)
+                    + (100 if (norm_src_cas and cand_cas == norm_src_cas) else 0)
+                )
+                if best_hit is None or total_sc > best_hit[0]:
+                    best_hit = (total_sc, comp_idx, tier_name, cand, scale, srule)
+
+        # 2. Exact CAS + exact compartment (skip origin-sensitive gases & water; preserve 5 ionic metal CAS!)
+        if norm_src_cas and not is_origin_sensitive:
+            for cand in pub_by_cas_comp.get((norm_src_cas, ilcd_comp), []):
+                if _is_candidate_blocked(cand, bafu_en=bafu_en, cas=norm_src_cas, risk_family=risk_family):
+                    continue
+                scored = score_bafu_public_candidate(
+                    cand,
+                    bafu_fp=bafu_fp,
+                    bafu_unit=src_unit,
+                    bafu_dir=src_dir,
+                    bafu_en=bafu_en,
+                    char_platform_pairs=char_platform_pairs,
+                )
+                if scored is None:
+                    continue
+                sc, scale, srule = scored
+                total_sc = comp_bonus + sc + 180
+                if best_hit is None or total_sc > best_hit[0]:
+                    best_hit = (total_sc, comp_idx, "T4_tier1_exact_cas_comp", cand, scale, srule)
+
+        # 3. Synonym + exact compartment (C-09 hardened: enforce is_origin_sensitive, disallow unreviewed
+        #    empty-CAS synonym jumps, block dirty EF-02/EF-07/EF-14 collisions, and block risk families).
+        if not is_origin_sensitive and (best_hit is None or best_hit[1] > comp_idx):
+            for cname in cand_names[:2]:
+                for cand in pub_by_syn_comp.get((cname, ilcd_comp), []):
+                    if _is_candidate_blocked(cand, bafu_en=bafu_en, cas=norm_src_cas, risk_family=risk_family):
+                        continue
+                    if not ef_guards.is_synonym_match_safe(
+                        bafu_en,
+                        norm_src_cas,
+                        str(cand.get("en") or ""),
+                        str(cand.get("cas") or ""),
+                        allow_unreviewed_empty_cas=False,
+                    ):
+                        continue
+                    scored = score_bafu_public_candidate(
+                        cand,
+                        bafu_fp=bafu_fp,
+                        bafu_unit=src_unit,
+                        bafu_dir=src_dir,
+                        bafu_en=bafu_en,
+                        char_platform_pairs=char_platform_pairs,
+                    )
+                    if scored is None:
+                        continue
+                    sc, scale, srule = scored
+                    total_sc = comp_bonus + sc + 80
+                    if best_hit is None or total_sc > best_hit[0]:
+                        best_hit = (total_sc, comp_idx, "T4_tier2_synonym_comp", cand, scale, srule)
+
+    if best_hit is None:
+        return None
+    _, comp_idx, tier_name, cand, scale, srule = best_hit
+    target_dir = ""
+    if ef_guards.is_land_transformation_to(bafu_en, str(cand.get("en") or ""), str(cand.get("comp") or "")):
+        # C-10: EF 3.1 Land use (`b2ad6890`) defines all `Transformation, to` flows as `Output`.
+        target_dir = "Output"
+    return {
+        "comp_idx": comp_idx,
+        "tier_name": tier_name,
+        "cand": cand,
+        "scale": scale,
+        "scale_rule": srule,
+        "target_exchange_direction": target_dir,
+    }
 
 
 def build_ilcd_categorization_block(comp_path: str) -> dict[str, Any] | None:
@@ -754,13 +1265,12 @@ def build_cleaned_bafu_state() -> dict[str, Any]:
                 pub_by_cas_comp[(cas, comp)].append(entry)
             if en and comp:
                 pub_by_name_comp[(norm_name(en), comp)].append(entry)
-            # Also index English synonyms (semicolon-separated)
+            # Also index English synonyms (C-09: decode XML entities BEFORE splitting on `;` and strip ECHA tags)
             syns = ensure_list(r.get("synonyms"))
             for s in syns:
                 if isinstance(s, dict) and s.get("@xml:lang") == "en":
-                    for tok in str(s.get("#text", "")).split(";"):
-                        tn = norm_name(tok)
-                        if tn and len(tn) >= 3 and comp:
+                    for tn in ef_guards.parse_clean_synonyms(str(s.get("#text", "")), min_len=3):
+                        if comp:
                             pub_by_syn_comp[(tn, comp)].append(entry)
 
     # Also harvest reviewed public st=100 process ZH names for T10
@@ -804,78 +1314,9 @@ def build_cleaned_bafu_state() -> dict[str, Any]:
                 }
 
     # -------------------------------------------------------------------------
-    # STEP B: WAVE 2A (T4) — High-Precision Public st=100 EF Matching
+    # STEP B: WAVE 2A (T4) — High-Precision Public st=100 EF Matching (C-09 / C-10 hardened)
     # -------------------------------------------------------------------------
     print("[P3] Running T4 high-precision public st=100 EF matching using true source XML compartments...")
-
-    def score_pub_candidate(cand: dict[str, Any], bafu_fp: str, bafu_unit: str, bafu_dir: str, bafu_en: str) -> tuple[int, float, str] | None:
-        """Return (priority_score, unit_scale_factor_from_src_to_pub, scale_rule) or None if incompatible FP."""
-        pub_fp = cand["fp_id"]
-        pub_unit = cand["ref_unit"]
-        scale = 1.0
-        scale_rule = "exact_fp_1to1"
-        if pub_fp == bafu_fp:
-            # Check Bq -> kBq special case (source XML unit is Bq while both BAFU & public FP are Radioactivity kBq!)
-            if bafu_unit == "Bq" and pub_unit == "kBq":
-                scale = 0.001
-                scale_rule = "R3_Bq_to_kBq_div1000"
-            elif bafu_unit == "km" and pub_unit == "m":
-                scale = 1000.0
-                scale_rule = "R3_km_to_m_x1000"
-            elif bafu_unit == "kWh" and pub_unit == "MJ":
-                scale = 3.6
-                scale_rule = "R3_kWh_to_MJ_x3.6"
-        elif bafu_fp == FP_MASS and pub_fp == FP_VOLUME and "water" in bafu_en.lower():
-            # R3 deterministic water density: 1000 kg = 1 m3
-            scale = 0.001
-            scale_rule = "R3_water_kg_to_m3_div1000"
-        elif bafu_fp == FP_VOLUME and pub_fp == FP_MASS and "water" in bafu_en.lower():
-            scale = 1000.0
-            scale_rule = "R3_water_m3_to_kg_x1000"
-        elif (norm_name(bafu_en), bafu_unit) in R3_FOSSIL_LHV_TO_MJ and pub_fp == FP_ENERGY_NCV:
-            scale, scale_rule = R3_FOSSIL_LHV_TO_MJ[(norm_name(bafu_en), bafu_unit)]
-        elif bafu_unit in ("m3", "Nm3") and pub_fp == FP_VOLUME:
-            scale = 1.0
-            scale_rule = "exact_volume_m3"
-        elif bafu_unit == "m2" and pub_fp == FP_AREA:
-            scale = 1.0
-            scale_rule = "exact_area_m2"
-        elif bafu_unit == "m2a" and pub_fp == FP_AREA_TIME:
-            scale = 1.0
-            scale_rule = "exact_area_time_m2a"
-        elif bafu_unit == "MJ" and pub_fp == FP_ENERGY_NCV:
-            scale = 1.0
-            scale_rule = "exact_energy_MJ"
-        elif bafu_unit == "kBq" and pub_fp == FP_RADIO:
-            scale = 1.0
-            scale_rule = "exact_radio_kBq"
-        elif bafu_unit == "Bq" and pub_fp == FP_RADIO:
-            scale = 0.001
-            scale_rule = "R3_Bq_to_kBq_div1000"
-        else:
-            return None
-
-        dir_key = bafu_dir.upper()
-        # Rank candidates:
-        # 1) Non-regional global default (+1000)
-        # 2) Direction-matched characterized in Platform EF 3.1 (+500)
-        # 3) Characterized in Platform EF 3.1 (+300)
-        # 4) Exact FP 1:1 over conversion (+50)
-        # 5) Exact name match (+20)
-        score = 0
-        if cand["is_nonreg_default"]:
-            score += 1000
-        if (cand["id"], dir_key) in char_platform_pairs and cand["is_ef31_char"]:
-            score += 500
-        elif cand["is_ef31_char"]:
-            score += 300
-        elif cand["is_platform_char"]:
-            score += 100
-        if pub_fp == bafu_fp:
-            score += 50
-        if norm_name(cand["en"]) == norm_name(bafu_en):
-            score += 20
-        return (score, scale, scale_rule)
 
     t4_ef_map: dict[str, dict[str, Any]] = {}  # bafu_ef_id -> mapping record
     t4_tier_flows: Counter[str] = Counter()
@@ -896,62 +1337,27 @@ def build_cleaned_bafu_state() -> dict[str, Any]:
         refs = ef_ref_counts[fid]
 
         target_comps = ECOSPOLD1_TO_ILCD_COMPARTMENTS.get((src_dir, src_cat, src_sub), [])
-        cand_names = generate_candidate_names(bafu_en, src_cat, src_sub)
+        matched_res = match_bafu_elementary_flow(
+            bafu_en=bafu_en,
+            bafu_fp=bafu_fp,
+            cas=cas,
+            src_dir=src_dir,
+            src_cat=src_cat,
+            src_sub=src_sub,
+            src_unit=src_unit,
+            pub_by_name_comp=pub_by_name_comp,
+            pub_by_cas_comp=pub_by_cas_comp,
+            pub_by_syn_comp=pub_by_syn_comp,
+            char_platform_pairs=char_platform_pairs,
+        )
 
-        best_hit: tuple[int, int, str, dict[str, Any], float, str] | None = None
-        # Tuple: (comp_rank_neg, match_tier_priority, match_tier_name, cand, scale, scale_rule)
-
-        for comp_idx, ilcd_comp in enumerate(target_comps):
-            comp_bonus = (10 - comp_idx) * 2000  # strongly prefer exact subcompartment over unspecified fallback!
-            # 1. Exact name/alias + exact compartment (and if CAS present, verify CAS doesn't conflict!)
-            for name_idx, cname in enumerate(cand_names):
-                for cand in pub_by_name_comp.get((cname, ilcd_comp), []):
-                    if cas and cand["cas"] and cas != cand["cas"]:
-                        # Allow known CAS-free/variant exceptions only if exact alias, otherwise skip CAS conflict
-                        continue
-                    scored = score_pub_candidate(cand, bafu_fp, src_unit, src_dir, bafu_en)
-                    if scored is None:
-                        continue
-                    sc, scale, srule = scored
-                    tier_name = (
-                        "T4_tier1_exact_name_cas_comp"
-                        if (name_idx == 0 and cas and cand["cas"] == cas)
-                        else ("T4_tier1_exact_name_comp" if name_idx == 0 else "T4_tier2_canonical_alias_comp")
-                    )
-                    total_sc = comp_bonus + sc + (200 if name_idx == 0 else 150) + (100 if (cas and cand["cas"] == cas) else 0)
-                    if best_hit is None or total_sc > best_hit[0]:
-                        best_hit = (total_sc, comp_idx, tier_name, cand, scale, srule)
-
-            # 2. Exact CAS + exact compartment (skip origin-sensitive gases AND water cooling/source-type flows!)
-            is_origin_sensitive = any(
-                w in norm_name(bafu_en) for w in ("carbon dioxide", "methane", "carbon monoxide", "water", "gas, natural")
-            )
-            if cas and not is_origin_sensitive:
-                for cand in pub_by_cas_comp.get((cas, ilcd_comp), []):
-                    scored = score_pub_candidate(cand, bafu_fp, src_unit, src_dir, bafu_en)
-                    if scored is None:
-                        continue
-                    sc, scale, srule = scored
-                    total_sc = comp_bonus + sc + 180
-                    if best_hit is None or total_sc > best_hit[0]:
-                        best_hit = (total_sc, comp_idx, "T4_tier1_exact_cas_comp", cand, scale, srule)
-
-            # 3. Synonym + exact compartment (only when no direct name/CAS match in this compartment)
-            if best_hit is None or best_hit[1] > comp_idx:
-                for cname in cand_names[:2]:
-                    for cand in pub_by_syn_comp.get((cname, ilcd_comp), []):
-                        if cas and cand["cas"] and cas != cand["cas"]:
-                            continue
-                        scored = score_pub_candidate(cand, bafu_fp, src_unit, src_dir, bafu_en)
-                        if scored is None:
-                            continue
-                        sc, scale, srule = scored
-                        total_sc = comp_bonus + sc + 80
-                        if best_hit is None or total_sc > best_hit[0]:
-                            best_hit = (total_sc, comp_idx, "T4_tier2_synonym_comp", cand, scale, srule)
-
-        if best_hit is not None:
-            _, comp_idx, tier_name, cand, scale, srule = best_hit
+        if matched_res is not None:
+            comp_idx = matched_res["comp_idx"]
+            tier_name = matched_res["tier_name"]
+            cand = matched_res["cand"]
+            scale = matched_res["scale"]
+            srule = matched_res["scale_rule"]
+            target_dir = matched_res["target_exchange_direction"]
             t4_tier_flows[tier_name] += 1
             t4_tier_refs[tier_name] += refs
             t4_ef_map[fid] = {
@@ -972,6 +1378,7 @@ def build_cleaned_bafu_state() -> dict[str, Any]:
                 "target_public_comp": cand["comp"],
                 "target_public_fp": cand["fp_id"],
                 "target_public_unit": cand["ref_unit"],
+                "target_exchange_direction": target_dir,
                 "amount_scale_from_src": scale,
                 "scale_rule": srule,
                 "is_ef31_char": cand["is_ef31_char"],
@@ -998,6 +1405,7 @@ def build_cleaned_bafu_state() -> dict[str, Any]:
                 "target_public_comp": target_comps[0] if target_comps else "",
                 "target_public_fp": bafu_fp,
                 "target_public_unit": fp_ref_unit.get(bafu_fp, "?"),
+                "target_exchange_direction": "",
                 "amount_scale_from_src": (0.001 if (src_unit == "Bq" and fp_ref_unit.get(bafu_fp) == "kBq") else 1.0),
                 "scale_rule": ("R3_Bq_to_kBq_div1000" if (src_unit == "Bq" and fp_ref_unit.get(bafu_fp) == "kBq") else "keep_private"),
                 "is_ef31_char": False,
@@ -1033,8 +1441,11 @@ def build_cleaned_bafu_state() -> dict[str, Any]:
 
     # R13-A applies strictly to Technosphere (Product / Waste) flows, never Elementary flows
     collapsed_targets = {n for n, olds in new_to_olds.items() if len(olds) > 1 and n not in ef_ids}
+    # C-08: Build `exchange@number -> dataset_number` geography lookup BEFORE any proc_loc fallback!
+    ds_num_to_loc, ds_num_name_to_loc = build_dataset_number_location_index(src2026)
     # Discover ALL (collapsed_target, orig_loc) pairs actually used in the 11,947 processes (1:1 ordinal!)
     r13a_pair_usage: Counter[tuple[str, str]] = Counter()
+    r13a_dataset_number_resolutions: list[dict[str, Any]] = []
     r13a_empty_loc_fallbacks: list[dict[str, Any]] = []
 
     for uid, prow in bafu_procs_raw.items():
@@ -1051,13 +1462,29 @@ def build_cleaned_bafu_state() -> dict[str, Any]:
             fid = str(dex["referenceToFlowDataSet"]["@refObjectId"]).lower()
             if fid not in collapsed_targets:
                 continue
-            orig_loc = (sex.get("location") or "").strip()
-            if not orig_loc:
-                orig_loc = proc_loc or "GLO"
+            orig_loc, loc_source = resolve_r13a_exchange_location(
+                sex,
+                proc_loc=proc_loc,
+                ds_num_to_loc=ds_num_to_loc,
+                ds_num_name_to_loc=ds_num_name_to_loc,
+            )
+            if loc_source in ("dataset_number_name", "dataset_number"):
+                r13a_dataset_number_resolutions.append(
+                    {
+                        "process_uuid": uid,
+                        "exchange_iid": str(dex.get("@dataSetInternalID")),
+                        "exchange_number": str(sex.get("number") or ""),
+                        "collapsed_flow_id": fid,
+                        "resolved_loc": orig_loc,
+                        "resolution_source": loc_source,
+                    }
+                )
+            elif loc_source == "proc_loc_fallback":
                 r13a_empty_loc_fallbacks.append(
                     {
                         "process_uuid": uid,
                         "exchange_iid": str(dex.get("@dataSetInternalID")),
+                        "exchange_number": str(sex.get("number") or ""),
                         "collapsed_flow_id": fid,
                         "fallback_loc": orig_loc,
                     }
@@ -1393,6 +1820,12 @@ def build_cleaned_bafu_state() -> dict[str, Any]:
                         "@uri": f"../flows/{pub_id}.xml",
                         "common:shortDescription": sd,
                     }
+                    # C-10: Flip `Transformation, to` land-use exchanges from Input -> Output to match EF 3.1 `b2ad6890`.
+                    target_dir = str(m.get("target_exchange_direction") or "").strip()
+                    if target_dir and str(dex.get("exchangeDirection") or "") != target_dir:
+                        dex["exchangeDirection"] = target_dir
+                        t6_counters["t4_land_transformation_to_output_dir_flip"] += 1
+                        proc_change_tags[uid].add("t4_land_trans_to_output")
                     t4_exchanges_remapped += 1
                     t4_ef_procs[fid].add(uid)
                     proc_change_tags[uid].add("t4_ef_remap")
@@ -1405,10 +1838,15 @@ def build_cleaned_bafu_state() -> dict[str, Any]:
                     proc_change_tags[uid].add(f"ef_unit_fix:{m['scale_rule']}")
             else:
                 # 2) Technosphere / Product / Waste flow:
-                #    (a) Wave 1A R13-A geographic flow restoration
+                #    (a) Wave 1A R13-A geographic flow restoration (C-08: resolve exchange@number -> dataset_number first!)
                 orig_loc = (sex.get("location") or "").strip()
                 if fid in collapsed_targets:
-                    use_loc = orig_loc or proc_loc or "GLO"
+                    use_loc, _loc_source = resolve_r13a_exchange_location(
+                        sex,
+                        proc_loc=proc_loc,
+                        ds_num_to_loc=ds_num_to_loc,
+                        ds_num_name_to_loc=ds_num_name_to_loc,
+                    )
                     new_fid = r13a_geo_flow_id[(fid, use_loc)]
                     new_ver = cleaned_flows[new_fid]["version"]
                     ref = dex["referenceToFlowDataSet"]
@@ -1500,6 +1938,7 @@ def build_cleaned_bafu_state() -> dict[str, Any]:
         "matched_ef_refs": matched_ef_refs,
         "total_ef_refs": total_ef_refs,
         "r13a_pair_usage": r13a_pair_usage,
+        "r13a_dataset_number_resolutions": r13a_dataset_number_resolutions,
         "r13a_empty_loc_fallbacks": r13a_empty_loc_fallbacks,
         "r13a_geo_flow_id": r13a_geo_flow_id,
         "r13a_target_procs": r13a_target_procs,
@@ -1525,7 +1964,25 @@ def build_cleaned_bafu_state() -> dict[str, Any]:
     }
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--attribution-file", default="", help="Optional JSON map of per-process >10% benchmark attributions")
+    ap.add_argument("--worker-parity-file", default="", help="Optional JSON map of Rust worker Climate Change scores")
+    ap.add_argument("--fail-on-qa-redlines", action="store_true", help="Exit nonzero if any C-12 QA redline fails")
+    args = ap.parse_args(argv)
+    if d456 is None or vmr is None or vtd is None:
+        raise RuntimeError(
+            "Missing sibling contracts (analyze_d4_d5_d6_matrix_lcia / validate_matrix_readiness / validate_tidas_documents). "
+            "Set LCA_DATA_CONSOLE_ROOT before running full Sim-All."
+        )
+
+    attributions: dict[str, dict[str, Any]] = {}
+    if args.attribution_file:
+        attributions = json.loads(Path(args.attribution_file).read_text(encoding="utf-8"))
+    worker_cc_scores: dict[str, float] | None = None
+    if args.worker_parity_file:
+        worker_cc_scores = json.loads(Path(args.worker_parity_file).read_text(encoding="utf-8"))
+
     st = build_cleaned_bafu_state()
     t0 = st["t0"]
     src2026 = st["src2026"]
@@ -1550,6 +2007,7 @@ def main() -> int:
     matched_ef_refs = st["matched_ef_refs"]
     total_ef_refs = st["total_ef_refs"]
     r13a_pair_usage = st["r13a_pair_usage"]
+    r13a_dataset_number_resolutions = st.get("r13a_dataset_number_resolutions", [])
     r13a_empty_loc_fallbacks = st["r13a_empty_loc_fallbacks"]
     r13a_geo_flow_id = st["r13a_geo_flow_id"]
     reused_2025_uuid_cnt = st["reused_2025_uuid_cnt"]
@@ -1869,6 +2327,8 @@ def main() -> int:
     cc_ratios_by_unit: dict[str, list[float]] = defaultdict(list)
     cc_mid = "6209b35f-9447-40b5-b68c-a1099e3674a0"
     cc_per_qref: dict[str, float] = {}
+    cc_bench_records_all: list[dict[str, Any]] = []
+    cc_bench_records_unchanged: list[dict[str, Any]] = []
 
     for mid, cname in sorted(ef31_id_to_label.items(), key=lambda x: x[1]):
         bcol = ef31_id_to_benchcol[mid]
@@ -1890,8 +2350,6 @@ def main() -> int:
                 bval = float(braw)
             except ValueError:
                 continue
-            if abs(bval) < 1e-18:
-                continue
             # In BAFU 2025 benchmark, all processes are per 1 source QRef unit (1 kg, 1 kWh, 1 tkm, 1 ha, 1 hr, 1 kmy).
             # Check if source QRef amount was != 1.0 (rare): normalize by src_qref_amt!
             src_q = next(
@@ -1899,10 +2357,25 @@ def main() -> int:
                 None,
             )
             src_q_amt = float(src_q.get("mean_value") or 1.0) if src_q else 1.0
+            src_q_unit = str(src_q.get("unit") or "").strip() if src_q else ""
             calc_per_1_src_unit = float(h_per_qref[j]) / (src_q_amt if src_q_amt > 0 else 1.0)
+            is_changed = str(brow.get("has_2025_to_2026_substantive_change", "")).lower() == "true"
+            if mid == cc_mid:
+                rec = {
+                    "process_id": uid,
+                    "process_name": vmr_processes[j]["name"],
+                    "benchmark_value": bval,
+                    "calculated_value": calc_per_1_src_unit,
+                    "benchmark_unit": str(brow.get("Unit") or "").strip(),
+                    "calculated_unit": src_q_unit,
+                }
+                cc_bench_records_all.append(rec)
+                if not is_changed:
+                    cc_bench_records_unchanged.append(rec)
+            if abs(bval) < 1e-18:
+                continue
             rat = calc_per_1_src_unit / bval
             ratios_all.append(rat)
-            is_changed = str(brow.get("has_2025_to_2026_substantive_change", "")).lower() == "true"
             if not is_changed:
                 ratios_unchanged.append(rat)
                 if mid == cc_mid:
@@ -1968,6 +2441,53 @@ def main() -> int:
             f"within_10pct={float(np.mean((aa>=0.9)&(aa<=1.1))*100):.2f}%"
         )
 
+    # C-12: Mechanical Release QA Redlines (dual-direction EF, negative technosphere, zero-bench/unit-mismatch,
+    # >10% per-process attribution gate, and Rust worker-aligned solver parity check)
+    qa_dual_ef = verify.audit_dual_direction_elementary_flows(
+        list(cleaned_procs.values()),
+        flow_types_by_id=flow_types_all,
+        characterized_flow_ids=char_ef31_uuids,
+    )
+    qa_neg_tech = verify.audit_negative_technosphere_exchanges(
+        list(cleaned_procs.values()),
+        flow_types_by_id=flow_types_all,
+    )
+    qa_zero_and_unit = verify.audit_zero_benchmark_and_unit_mismatch(
+        cc_bench_records_all,
+        attributions=attributions,
+    )
+    qa_gt10_gate = verify.evaluate_benchmark_deviation_gate(
+        cc_bench_records_unchanged,
+        threshold_pct=10.0,
+        attributions=attributions,
+    )
+    qa_worker_parity = verify.compare_solver_parity(
+        cc_per_qref,
+        worker_cc_scores,
+        require_worker_scores=bool(args.worker_parity_file),
+    )
+    qa_worker_compat = verify.evaluate_worker_aligned_technosphere_compatibility(
+        list(cleaned_procs.values()),
+        flow_types_by_id=flow_types_all,
+        characterized_flow_ids=char_ef31_uuids,
+        allow_avoided_burden=True,
+    )
+    release_qa_redlines = {
+        "dual_direction_elementary_flows": qa_dual_ef,
+        "negative_technosphere_exchanges": qa_neg_tech,
+        "zero_benchmark_and_unit_mismatch": qa_zero_and_unit,
+        "gt_10pct_deviation_gate": qa_gt10_gate,
+        "worker_solver_parity": qa_worker_parity,
+        "worker_technosphere_compatibility": qa_worker_compat,
+    }
+    print(
+        f"\n[C-12 QA REDLINES] dual_ef={qa_dual_ef['status']} ({qa_dual_ef['dual_direction_flow_count']}), "
+        f"neg_tech={qa_neg_tech['status']} (neg_ex={qa_neg_tech['negative_technosphere_count']}, neg_qref={qa_neg_tech['negative_qref_count']}), "
+        f"zero_and_unit={qa_zero_and_unit['status']} (zero_spikes={qa_zero_and_unit['zero_benchmark_spike_count']}, unit_mismatch={qa_zero_and_unit['same_value_unit_mismatch_count']}), "
+        f"gt10_gate={qa_gt10_gate['status']} (unattr={qa_gt10_gate['unattributed_count']}/{qa_gt10_gate['gt_threshold_count']}), "
+        f"worker_parity={qa_worker_parity['status']}"
+    )
+
     # -------------------------------------------------------------------------
     # STEP G: Compute T11 Post-Cleaning Zero-Inbound Orphan Inventory & Write Ledgers
     # -------------------------------------------------------------------------
@@ -2025,6 +2545,8 @@ def main() -> int:
             "reused_2025_v2_uuids": reused_2025_uuid_cnt,
             "fresh_uuidv5_count": fresh_uuidv5_cnt,
             "exchanges_rewired": r13a_exchanges_rewired,
+            "dataset_number_resolutions": len(r13a_dataset_number_resolutions),
+            "dataset_number_resolution_details": r13a_dataset_number_resolutions,
             "empty_loc_fallbacks": len(r13a_empty_loc_fallbacks),
             "empty_loc_fallback_details": r13a_empty_loc_fallbacks,
         },
@@ -2084,12 +2606,20 @@ def main() -> int:
                 "median_ratio": round(float(np.median(a_to_hr_ratios)), 4) if a_to_hr_ratios else None,
                 "within_10pct_pct": round(float(np.mean((np.array(a_to_hr_ratios) >= 0.9) & (np.array(a_to_hr_ratios) <= 1.1)) * 100.0), 2) if a_to_hr_ratios else None,
             },
+            "release_qa_redlines": release_qa_redlines,
         },
     }
     (P3_DIR / "p3_sim_all_verification.json").write_text(
         json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
     print(f"\n[SIM-ALL] Completed in {summary['elapsed_seconds']}s -> {P3_DIR / 'p3_sim_all_verification.json'}")
+    if args.fail_on_qa_redlines:
+        redline_failed = any(
+            block.get("status") == "FAIL"
+            for block in release_qa_redlines.values()
+        )
+        if redline_failed:
+            return 1
     return 0
 
 
