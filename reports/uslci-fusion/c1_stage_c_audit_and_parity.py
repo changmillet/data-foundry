@@ -30,7 +30,11 @@ from scipy import sparse
 from scipy.sparse.linalg import splu
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+_REPORTS_DIR = str(Path(__file__).resolve().parent.parent)
+if _REPORTS_DIR not in sys.path:
+    sys.path.insert(0, _REPORTS_DIR)
 import _common  # noqa: E402
+from _fusion_lib import verify as fusion_verify  # noqa: E402
 
 
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
@@ -102,9 +106,20 @@ def pct_summary(ratios: list[float]) -> dict[str, Any]:
 
 
 def extract_ef31_gwp_cfs(lcia_rows: list[dict[str, Any]]) -> tuple[dict[str, float], dict[str, set[str]], dict[str, str]]:
-    """Extract EF 3.1 Climate change CFs (and all 23-method flow coverage) from public_lciamethods_st100."""
+    """Extract EF 3.1 Climate change CFs (legacy flow-id map) and all 23-method flow coverage."""
+    dir_cfs, flow_methods, method_names = extract_ef31_gwp_cfs_directional(lcia_rows)
     ef31_gwp: dict[str, float] = {}
-    ef31_method_name = ""
+    for (fid, direction), val in dir_cfs.items():
+        if direction == "output" or fid not in ef31_gwp:
+            ef31_gwp[fid] = val
+    return ef31_gwp, flow_methods, method_names
+
+
+def extract_ef31_gwp_cfs_directional(
+    lcia_rows: list[dict[str, Any]],
+) -> tuple[dict[tuple[str, str], float], dict[str, set[str]], dict[str, str]]:
+    """Extract Rust-worker-aligned directional `(flow_id, direction) -> signed CF` for EF 3.1 Climate change."""
+    ef31_gwp_by_dir: dict[tuple[str, str], float] = {}
     flow_methods: dict[str, set[str]] = defaultdict(set)
     method_names: dict[str, str] = {}
 
@@ -118,11 +133,15 @@ def extract_ef31_gwp_cfs(lcia_rows: list[dict[str, Any]]) -> tuple[dict[str, flo
         factors = as_list(((lds.get("characterisationFactors") or {}).get("factor")))
         is_ef31_gwp = (
             mname.strip().lower() == "climate change"
-            or mid == "6209b35f-515b-4265-8d5c-307a213d546d"
-            or (("ef 3.1" in mname.lower() or "ef v3.1" in mname.lower()) and "climate change" in mname.lower() and "fossil" not in mname.lower() and "biogenic" not in mname.lower() and "land use" not in mname.lower())
+            or mid in {"6209b35f-9447-40b5-b68c-a1099e3674a0", "6209b35f-515b-4265-8d5c-307a213d546d"}
+            or (
+                ("ef 3.1" in mname.lower() or "ef v3.1" in mname.lower())
+                and "climate change" in mname.lower()
+                and "fossil" not in mname.lower()
+                and "biogenic" not in mname.lower()
+                and "land use" not in mname.lower()
+            )
         )
-        if is_ef31_gwp and not ef31_gwp:
-            ef31_method_name = mname
         for f in factors:
             if not isinstance(f, dict):
                 continue
@@ -136,18 +155,17 @@ def extract_ef31_gwp_cfs(lcia_rows: list[dict[str, Any]]) -> tuple[dict[str, flo
                     val = float(str(f.get("meanValue") or "0"))
                 except ValueError:
                     val = 0.0
-                direction = str(f.get("exchangeDirection") or "Output").lower()
-                # Sign convention: Output positive, Input negative
-                ef31_gwp[fid] = val if direction == "output" else -val
+                direction = str(f.get("exchangeDirection") or "Output").strip().lower()
+                # Preserve exact EF 3.1 signed meanValue keyed by (flow_id, exchangeDirection)
+                # matching Rust worker C-01 directional lookup (no double sign flip).
+                ef31_gwp_by_dir[(fid, direction)] = val
 
-    # Fallback if exact EF 3.1 Climate change total wasn't matched by name filter
-    if not ef31_gwp:
+    if not ef31_gwp_by_dir:
         for row in lcia_rows:
             doc = row.get("json_ordered") or row.get("json") or {}
             lds = doc.get("LCIAMethodDataSet") or {}
             mname = get_en(((lds.get("LCIAMethodInformation") or {}).get("dataSetInformation") or {}).get("common:name"))
             if "climate change" in mname.lower() and ("ef" in mname.lower() or "gwp" in mname.lower()):
-                ef31_method_name = mname
                 for f in as_list(((lds.get("characterisationFactors") or {}).get("factor"))):
                     if isinstance(f, dict):
                         fid = str(((f.get("referenceToFlowDataSet") or {}).get("@refObjectId") or "")).lower()
@@ -155,11 +173,161 @@ def extract_ef31_gwp_cfs(lcia_rows: list[dict[str, Any]]) -> tuple[dict[str, flo
                             val = float(str(f.get("meanValue") or "0"))
                         except ValueError:
                             val = 0.0
+                        direction = str(f.get("exchangeDirection") or "Output").strip().lower()
                         if fid:
-                            ef31_gwp[fid] = val
-                if ef31_gwp:
+                            ef31_gwp_by_dir[(fid, direction)] = val
+                if ef31_gwp_by_dir:
                     break
-    return ef31_gwp, flow_methods, method_names
+    return ef31_gwp_by_dir, flow_methods, method_names
+
+
+def _load_optional_attribution_map(path: str | None) -> dict[str, dict[str, Any]]:
+    if not path:
+        return {}
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    if isinstance(raw, dict):
+        return {str(k).strip().lower(): v for k, v in raw.items() if isinstance(v, dict)}
+    return {}
+
+
+def _load_optional_worker_scores(path: str | None) -> dict[str, float] | None:
+    if not path:
+        return None
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    if isinstance(raw, dict):
+        scores = raw.get("scores") if isinstance(raw.get("scores"), dict) else raw
+        return {str(k).strip().lower(): float(v) for k, v in scores.items() if isinstance(v, (int, float))}
+    if isinstance(raw, list):
+        out: dict[str, float] = {}
+        for item in raw:
+            if isinstance(item, dict) and item.get("process_id") is not None and item.get("value") is not None:
+                out[str(item["process_id"]).strip().lower()] = float(item["value"])
+        return out
+    return None
+
+
+def _resolve_tidas_ref_unit_by_flow(
+    uslci_flow_by_id: dict[str, dict[str, Any]],
+    fp_rows: list[dict[str, Any]],
+    ug_rows: list[dict[str, Any]],
+) -> dict[str, str]:
+    """Resolve each flow UUID's canonical reference unit symbol (e.g. `kg`, `MJ`, `Item(s)`)."""
+    ug_ref_unit: dict[str, str] = {}
+    for r in ug_rows:
+        doc = r.get("json_ordered") or r.get("json") or {}
+        ugs = doc.get("unitGroupDataSet") or {}
+        qref = str((((ugs.get("unitGroupInformation") or {}).get("quantitativeReference") or {}).get("referenceToReferenceUnit")) or "")
+        for u in as_list(((ugs.get("units") or {}).get("unit"))):
+            if isinstance(u, dict) and str(u.get("@dataSetInternalID") or "") == qref:
+                ug_ref_unit[str(r["id"]).lower()] = str(u.get("name") or "").strip()
+                break
+    fp_to_unit: dict[str, str] = {}
+    for r in fp_rows:
+        doc = r.get("json_ordered") or r.get("json") or {}
+        fps = doc.get("flowPropertyDataSet") or {}
+        ug_ref = (((fps.get("flowPropertiesInformation") or {}).get("quantitativeReference") or {}).get("referenceToReferenceUnitGroup")) or {}
+        ug_id = str(ug_ref.get("@refObjectId") or "").lower()
+        if ug_id in ug_ref_unit:
+            fp_to_unit[str(r["id"]).lower()] = ug_ref_unit[ug_id]
+    fp_name_fallback = {
+        "mass": "kg",
+        "net calorific value": "MJ",
+        "gross calorific value": "MJ",
+        "energy": "MJ",
+        "volume": "m3",
+        "area": "m2",
+        "area*time": "m2*a",
+        "number of items": "Item(s)",
+        "items": "Item(s)",
+        "goods transport (mass*distance)": "t*km",
+        "length": "m",
+        "time": "hr",
+    }
+    flow_unit: dict[str, str] = {}
+    for fid, fr in uslci_flow_by_id.items():
+        fds = (fr.get("json_ordered") or fr.get("json") or {}).get("flowDataSet") or {}
+        qref_fp = str((((fds.get("flowInformation") or {}).get("quantitativeReference") or {}).get("referenceToReferenceFlowProperty")) or "")
+        for fp in as_list(((fds.get("flowProperties") or {}).get("flowProperty"))):
+            if isinstance(fp, dict) and str(fp.get("@dataSetInternalID") or "") == qref_fp:
+                ref = fp.get("referenceToFlowPropertyDataSet") or {}
+                fpid = str(ref.get("@refObjectId") or "").lower()
+                if fpid in fp_to_unit:
+                    flow_unit[fid] = fp_to_unit[fpid]
+                else:
+                    fp_sd = get_en(ref.get("common:shortDescription")).lower()
+                    if fp_sd in fp_name_fallback:
+                        flow_unit[fid] = fp_name_fallback[fp_sd]
+                break
+    return flow_unit
+
+
+def evaluate_stage_c_qa_redlines(
+    *,
+    process_rows: list[dict[str, Any]],
+    flow_types_by_id: dict[str, str],
+    characterized_flow_ids: set[str],
+    benchmark_records: list[dict[str, Any]],
+    python_scores: dict[str, float],
+    st100_tables: dict[str, list[dict[str, Any]]],
+    attributions: dict[str, dict[str, Any]] | None = None,
+    worker_scores: dict[str, float] | None = None,
+    require_worker_parity: bool = False,
+) -> dict[str, Any]:
+    """Evaluate all 5 C-12 mechanical release QA redlines + Rust worker solver parity."""
+    st0_procs = [r for r in process_rows if r.get("state_code") in (0, None)]
+    dual_ef = fusion_verify.audit_dual_direction_elementary_flows(
+        st0_procs,
+        flow_types_by_id=flow_types_by_id,
+        characterized_flow_ids=characterized_flow_ids,
+    )
+    neg_tech = fusion_verify.audit_negative_technosphere_exchanges(
+        st0_procs,
+        flow_types_by_id=flow_types_by_id,
+    )
+    zero_and_unit = fusion_verify.audit_zero_benchmark_and_unit_mismatch(
+        benchmark_records,
+        attributions=attributions,
+    )
+    dev_gate = fusion_verify.evaluate_benchmark_deviation_gate(
+        benchmark_records,
+        threshold_pct=10.0,
+        attributions=attributions,
+    )
+    stale_by_table: dict[str, Any] = {}
+    stale_ok = True
+    for tbl_name, rows in sorted(st100_tables.items()):
+        res = fusion_verify.audit_stale_multiversion_st100(rows, table_name=tbl_name)
+        res["readonly_check_sql"] = fusion_verify.build_stale_multiversion_st100_sql(tbl_name)
+        stale_by_table[tbl_name] = res
+        if res["status"] != "PASS":
+            stale_ok = False
+
+    worker_parity = fusion_verify.compare_solver_parity(
+        python_scores,
+        worker_scores,
+        require_worker_scores=require_worker_parity,
+    )
+    parity_ok = worker_parity["status"] in ("PASS", "SKIPPED_NO_WORKER_SCORES")
+    overall_pass = (
+        dual_ef["status"] == "PASS"
+        and neg_tech["status"] == "PASS"
+        and zero_and_unit["status"] == "PASS"
+        and dev_gate["status"] == "PASS"
+        and stale_ok
+        and parity_ok
+    )
+    return {
+        "status": "PASS" if overall_pass else "FAIL",
+        "dual_direction_elementary_flows": dual_ef,
+        "negative_technosphere_exchanges": neg_tech,
+        "zero_benchmark_and_unit_mismatch": zero_and_unit,
+        "benchmark_deviation_gate_10pct": dev_gate,
+        "stale_multiversion_st100": {
+            "status": "PASS" if stale_ok else "FAIL",
+            "tables": stale_by_table,
+        },
+        "worker_solver_parity": worker_parity,
+    }
 
 
 def main() -> None:
@@ -167,6 +335,26 @@ def main() -> None:
     ap.add_argument("--snap-subdir", default="snapshot_stage_c_09")
     ap.add_argument("--olca-csv", default="benchmark_09/olca_baseline_09_priority.csv")
     ap.add_argument("--out-dir", default="stage_c_audit")
+    ap.add_argument(
+        "--attribution-file",
+        default=None,
+        help="Optional JSON mapping process_id -> {root_cause_category, evidence} for >10% benchmark attribution.",
+    )
+    ap.add_argument(
+        "--worker-parity-file",
+        default=None,
+        help="Optional JSON mapping process_id -> Rust worker LCIA score for solver parity audit.",
+    )
+    ap.add_argument(
+        "--require-worker-parity",
+        action="store_true",
+        help="Fail the C-12 worker_solver_parity check when --worker-parity-file is missing or empty.",
+    )
+    ap.add_argument(
+        "--fail-on-qa-redlines",
+        action="store_true",
+        help="Exit non-zero if any C-12 mechanical release QA redline fails.",
+    )
     args = ap.parse_args()
 
     ws = _common.resolve_workspace_dir()
@@ -373,7 +561,8 @@ def main() -> None:
     # D3: Elementary Flow Reuse Purity, Support & Cross-Account Duplicates
     # ============================================================
     print("[C1] Running D3 reuse purity & cross-account duplicate audit...", flush=True)
-    ef31_gwp, flow_methods, method_names = extract_ef31_gwp_cfs(lcia_rows)
+    ef31_gwp_by_dir, flow_methods, method_names = extract_ef31_gwp_cfs_directional(lcia_rows)
+    ef31_gwp = {fid: val for (fid, d), val in ef31_gwp_by_dir.items() if d == "output"}
     uslci_flow_by_id = {str(r["id"]).lower(): r for r in flow_rows if r.get("state_code") == 0}
 
     ef_pub_ex = 0
@@ -549,6 +738,8 @@ def main() -> None:
     qref_amt = np.ones(n, dtype=float)
     qref_iid_list: list[str] = []
 
+    flow_ref_unit_by_id = _resolve_tidas_ref_unit_by_flow(uslci_flow_by_id, fp_rows, ug_rows)
+    qref_unit_by_idx: list[str] = [""] * n
     for i, rec in enumerate(m_recs):
         pds = rec.doc["processDataSet"]
         qiid = str(((pds["processInformation"].get("quantitativeReference") or {}).get("referenceToReferenceFlow") or ""))
@@ -561,6 +752,7 @@ def main() -> None:
                 qdir = str(ex.get("exchangeDirection") or "")
                 amt = float(str(ex.get("resultingAmount") or ex.get("meanAmount") or "1"))
                 qref_amt[i] = amt if amt > 0 else 1.0
+                qref_unit_by_idx[i] = flow_ref_unit_by_id.get(fid, "")
                 prov_idx_by_flow[(fid, fver, qdir)].append(i)
                 break
 
@@ -612,12 +804,10 @@ def main() -> None:
                     vals_a.append(share)
                 continue
 
-            # Biosphere / EF 3.1 GWP & CO2 air accumulation
-            cf = ef31_gwp.get(fid)
+            # Biosphere / EF 3.1 GWP & CO2 air accumulation (directional CF lookup aligned with Rust worker C-01)
+            cf = ef31_gwp_by_dir.get((fid, ex_dir.lower()))
             if cf is not None and cf != 0.0:
-                # Output emission positive, Input uptake negative (note ef31_gwp already has sign for Output)
-                sgn = 1.0 if ex_dir == "Output" else -1.0
-                direct_gwp[col_i] += eff * cf * sgn
+                direct_gwp[col_i] += eff * cf
             if fid in co2_air_fids and ex_dir == "Output":
                 direct_co2[col_i] += eff
 
@@ -634,6 +824,8 @@ def main() -> None:
     gwp_ratios_traci = []
     co2_ratios = []
     outliers = []
+    qa_benchmark_records: list[dict[str, Any]] = []
+    python_scores_by_pid: dict[str, float] = {}
 
     for pid, orow in sorted(olca_rows.items()):
         idx = pid_to_idx.get(pid)
@@ -647,6 +839,15 @@ def main() -> None:
         ol_ipcc = float(orow.get("IPCC:AR6-100") or 0.0)
         ol_traci = float(orow.get("TRACI:Global warming") or 0.0)
         ol_co2 = float(orow.get("LCI:CO2_air_kg") or orow.get("LCI:carbon dioxide") or 0.0)
+        python_scores_by_pid[pid] = db_gwp
+        qa_benchmark_records.append({
+            "process_id": pid,
+            "process_name": orow.get("process_name", ""),
+            "benchmark_value": ol_ipcc,
+            "calculated_value": db_gwp,
+            "benchmark_unit": str(orow.get("ref_unit") or "").strip(),
+            "calculated_unit": qref_unit_by_idx[idx],
+        })
 
         r_ipcc = (db_gwp / ol_ipcc) if ol_ipcc > 1e-12 else None
         r_traci = (db_gwp / ol_traci) if ol_traci > 1e-12 else None
@@ -780,6 +981,39 @@ def main() -> None:
         cli_audit["apply_log_counts"] = [{"table": r[0], "action": r[1], "status": r[2], "count": r[3]} for r in rows_c]
         con.close()
 
+    # ============================================================
+    # C-12: Mechanical Release QA Redlines & Rust Worker Parity
+    # ============================================================
+    flow_types_by_id: dict[str, str] = {}
+    for fid, pf in pub_flow_by_id.items():
+        if pf.get("flow_type"):
+            flow_types_by_id[fid] = str(pf["flow_type"])
+    for fid, fr in uslci_flow_by_id.items():
+        fds = fr["json_ordered"]["flowDataSet"]
+        ft = str(((fds.get("modellingAndValidation") or {}).get("LCIMethod") or {}).get("typeOfDataSet") or "")
+        if ft:
+            flow_types_by_id[fid] = ft
+
+    attributions = _load_optional_attribution_map(args.attribution_file)
+    worker_scores = _load_optional_worker_scores(args.worker_parity_file)
+    release_qa_redlines = evaluate_stage_c_qa_redlines(
+        process_rows=proc_rows,
+        flow_types_by_id=flow_types_by_id,
+        characterized_flow_ids=set(flow_methods.keys()),
+        benchmark_records=qa_benchmark_records,
+        python_scores=python_scores_by_pid,
+        st100_tables={
+            "flows": pub_flows_meta,
+            "processes": proc_rows,
+            "contacts": cnt_rows,
+            "flowproperties": fp_rows,
+            "unitgroups": ug_rows,
+        },
+        attributions=attributions,
+        worker_scores=worker_scores,
+        require_worker_parity=args.require_worker_parity,
+    )
+
     report = {
         "d1_source_fidelity": d1,
         "d2_schema_hygiene": d2,
@@ -790,6 +1024,7 @@ def main() -> None:
         "d7_closure_and_counts": d7,
         "d8_derivatives_and_b7": b7,
         "d9_governance_and_cli_audit": cli_audit,
+        "release_qa_redlines": release_qa_redlines,
     }
     _common.write_json_atomic(out_dir / "stage_c_09_full_assessment.json", report)
     print(json.dumps({
@@ -801,7 +1036,10 @@ def main() -> None:
         "D5_ipcc_ar6_parity": d5["live_db_ef31_vs_olca_ipcc_ar6_100"],
         "D5_co2_parity": d5["live_db_co2_air_vs_olca_co2"],
         "D7_unresolved": d7["unresolved_reference_count"],
+        "C12_release_qa_redlines_status": release_qa_redlines["status"],
     }, ensure_ascii=False, indent=2))
+    if args.fail_on_qa_redlines and release_qa_redlines["status"] != "PASS":
+        sys.exit(1)
 
 
 if __name__ == "__main__":

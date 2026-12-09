@@ -30,6 +30,7 @@ Outputs under `.foundry/workspaces/bafu-fusion-20261204/p3b_round2/`:
 
 from __future__ import annotations
 
+import argparse
 import copy
 import csv
 import gzip
@@ -50,6 +51,7 @@ from scipy import sparse
 from scipy.sparse.linalg import splu
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+REPORTS_DIR = SCRIPT_DIR.parent
 FOUNDRY_ROOT = SCRIPT_DIR.parent.parent
 WORKSPACE_ROOT = FOUNDRY_ROOT.parent
 CONSOLE_ROOT = Path(
@@ -59,12 +61,20 @@ WS_DIR = FOUNDRY_ROOT / ".foundry" / "workspaces" / "bafu-fusion-20261204"
 OUT_DIR = WS_DIR / "p3b_round2"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
-sys.path.insert(0, str(SCRIPT_DIR))
-sys.path.insert(0, str(CONSOLE_ROOT / "workflows" / "database-change" / "contracts"))
+for _p in (str(SCRIPT_DIR), str(REPORTS_DIR), str(CONSOLE_ROOT / "workflows" / "database-change" / "contracts")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
+from _fusion_lib import verify  # noqa: E402
 import p3_design_and_sim_all as p3  # noqa: E402
-import validate_matrix_readiness as vmr  # noqa: E402
-import validate_tidas_documents as vtd  # noqa: E402
+try:
+    import validate_matrix_readiness as vmr  # noqa: E402
+except ImportError:  # pragma: no cover - optional in standalone CI checkouts
+    vmr = None  # type: ignore[assignment]
+try:
+    import validate_tidas_documents as vtd  # noqa: E402
+except ImportError:  # pragma: no cover - optional in standalone CI checkouts
+    vtd = None  # type: ignore[assignment]
 
 d456 = p3.d456
 
@@ -883,7 +893,12 @@ def build_round2_state() -> dict[str, Any]:
     return st
 
 
-def run_sim_all_and_export(st: dict[str, Any]) -> dict[str, Any]:
+def run_sim_all_and_export(
+    st: dict[str, Any],
+    *,
+    attributions: dict[str, dict[str, Any]] | None = None,
+    worker_cc_scores: dict[str, float] | None = None,
+) -> dict[str, Any]:
     """Run full-graph Sim-All verification on post-Round-2 state and compare side-by-side vs Round-1!"""
     cleaned_flows = st["cleaned_flows"]
     cleaned_procs = st["cleaned_procs"]
@@ -1111,6 +1126,9 @@ def run_sim_all_and_export(st: dict[str, Any]) -> dict[str, Any]:
     proc_idx = {uid: i for i, uid in enumerate(proc_list)}
     ef31_summary: dict[str, Any] = {}
     cc_by_unit: dict[str, list[float]] = defaultdict(list)
+    cc_per_qref: dict[str, float] = {}
+    cc_bench_records_all: list[dict[str, Any]] = []
+    cc_bench_records_unchanged: list[dict[str, Any]] = []
 
     print(f"\n{'EF 3.1 Category':44s} | {'R1 Med':>7s} -> {'R2 Med':>7s} | {'R1 ±10%':>7s} -> {'R2 ±10%':>7s} | {'Delta ±10%':>10s}")
     print("-" * 102)
@@ -1118,10 +1136,12 @@ def run_sim_all_and_export(st: dict[str, Any]) -> dict[str, Any]:
         bcol = ef31_id_to_benchcol[mid]
         h_per_db_unit = lu_T.solve(direct_impacts[mid])
         h_per_qref = h_per_db_unit * qref_amts
+        if mid == "6209b35f-9447-40b5-b68c-a1099e3674a0":
+            for j, uid in enumerate(proc_list):
+                cc_per_qref[uid] = float(h_per_qref[j])
         ratios = []
         for pid, brow in bench_rows.items():
-            if str(brow.get("has_2025_to_2026_substantive_change", "")).lower() == "true":
-                continue
+            is_changed = str(brow.get("has_2025_to_2026_substantive_change", "")).lower() == "true"
             bval_s = brow.get(bcol, "")
             if not bval_s:
                 continue
@@ -1129,14 +1149,27 @@ def run_sim_all_and_export(st: dict[str, Any]) -> dict[str, Any]:
                 bval = float(bval_s)
             except ValueError:
                 continue
-            if abs(bval) < 1e-18:
-                continue
             src_q = next(
                 (x for x in src2026[pid]["exchanges"] if x.get("group_tag") == "outputGroup" and str(x.get("group_code")) in ("0", "2")),
                 None,
             )
             src_q_amt = float(src_q.get("mean_value") or 1.0) if src_q else 1.0
+            src_q_unit = str(src_q.get("unit") or "").strip() if src_q else ""
             cval = float(h_per_qref[proc_idx[pid]]) / (src_q_amt if src_q_amt > 0 else 1.0)
+            if mid == "6209b35f-9447-40b5-b68c-a1099e3674a0":
+                rec = {
+                    "process_id": pid,
+                    "process_name": str(brow.get("Process name") or ""),
+                    "benchmark_value": bval,
+                    "calculated_value": cval,
+                    "benchmark_unit": (brow.get("Unit") or "").strip(),
+                    "calculated_unit": src_q_unit,
+                }
+                cc_bench_records_all.append(rec)
+                if not is_changed:
+                    cc_bench_records_unchanged.append(rec)
+            if is_changed or abs(bval) < 1e-18:
+                continue
             ratio = cval / bval
             ratios.append(ratio)
             if mid == "6209b35f-9447-40b5-b68c-a1099e3674a0":
@@ -1264,6 +1297,39 @@ def run_sim_all_and_export(st: dict[str, Any]) -> dict[str, Any]:
         w.writerows(orphan_dec_rows)
     orphan_dec_sha = hashlib.sha256(orphan_dec_csv.read_bytes()).hexdigest()
 
+    # C-12: Mechanical Release QA Redlines
+    r2_release_qa_redlines = {
+        "dual_direction_elementary_flows": verify.audit_dual_direction_elementary_flows(
+            list(cleaned_procs.values()),
+            flow_types_by_id=flow_types_all,
+            characterized_flow_ids=char_ef31_uuids,
+        ),
+        "negative_technosphere_exchanges": verify.audit_negative_technosphere_exchanges(
+            list(cleaned_procs.values()),
+            flow_types_by_id=flow_types_all,
+        ),
+        "zero_benchmark_and_unit_mismatch": verify.audit_zero_benchmark_and_unit_mismatch(
+            cc_bench_records_all,
+            attributions=attributions,
+        ),
+        "gt_10pct_deviation_gate": verify.evaluate_benchmark_deviation_gate(
+            cc_bench_records_unchanged,
+            threshold_pct=10.0,
+            attributions=attributions,
+        ),
+        "worker_solver_parity": verify.compare_solver_parity(
+            cc_per_qref,
+            worker_cc_scores,
+            require_worker_scores=worker_cc_scores is not None,
+        ),
+        "worker_technosphere_compatibility": verify.evaluate_worker_aligned_technosphere_compatibility(
+            list(cleaned_procs.values()),
+            flow_types_by_id=flow_types_all,
+            characterized_flow_ids=char_ef31_uuids,
+            allow_avoided_burden=True,
+        ),
+    }
+
     result = {
         "generated_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "elapsed_seconds": round(time.time() - st["r2_t0"], 1),
@@ -1309,6 +1375,7 @@ def run_sim_all_and_export(st: dict[str, Any]) -> dict[str, Any]:
             },
             "ef31_16_category_benchmark": ef31_summary,
             "climate_change_by_bench_unit": cc_unit_summary,
+            "release_qa_redlines": r2_release_qa_redlines,
         },
     }
     out_json = OUT_DIR / "round2_sim_all_verification.json"
@@ -1319,9 +1386,20 @@ def run_sim_all_and_export(st: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--attribution-file", default="")
+    ap.add_argument("--worker-parity-file", default="")
+    ap.add_argument("--fail-on-qa-redlines", action="store_true")
+    args = ap.parse_args(argv)
+    attributions = json.loads(Path(args.attribution_file).read_text(encoding="utf-8")) if args.attribution_file else None
+    worker_scores = json.loads(Path(args.worker_parity_file).read_text(encoding="utf-8")) if args.worker_parity_file else None
     st = build_round2_state()
-    run_sim_all_and_export(st)
+    res = run_sim_all_and_export(st, attributions=attributions, worker_cc_scores=worker_scores)
+    if args.fail_on_qa_redlines:
+        redlines = res["sim_all"]["release_qa_redlines"]
+        if any(block.get("status") == "FAIL" for block in redlines.values()):
+            return 1
     return 0
 
 

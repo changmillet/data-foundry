@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
+from collections.abc import Collection, Mapping
 import copy
 from datetime import datetime, timezone
 import gzip
@@ -32,11 +33,33 @@ import sys
 from typing import Any
 import uuid
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+_SCRIPT_DIR = Path(__file__).resolve().parent
+_REPORTS_DIR = _SCRIPT_DIR.parent
+for _p in (str(_SCRIPT_DIR), str(_REPORTS_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 import _common  # noqa: E402
+from _fusion_lib import ef_guards  # noqa: E402
 
 
 NS_USLCI_UPGRADE = uuid.UUID("7f3b8c90-2e4a-5a1d-9c6b-8e4f1a2b3c4d")
+
+# C-11(3): Public fossil CO2 air-emission UUIDs (Output-only CF=+1.0) that must NEVER receive positive Input CO2 uptake.
+PUBLIC_CO2_AIR_FOSSIL_IDS: frozenset[str] = frozenset(
+    {
+        "08a91e70-3ddc-11dd-923d-0050c2490048",
+        "08a91e70-3ddc-11dd-923e-0050c2490048",
+        "08a91e70-3ddc-11dd-9c12-0050c2490048",
+        "08a91e70-3ddc-11dd-9c13-0050c2490048",
+        "08a91e70-3ddc-11dd-9c14-0050c2490048",
+        "d0f8056e-dc09-45eb-9590-ed4c7b5ed3f5",
+    }
+)
+PUBLIC_CO2_UPTAKE_BIOGENIC_ID = "da174fac-e567-42d3-99b5-a688913dc88e"
+PUBLIC_CO2_UPTAKE_BIOGENIC_VERSION = "03.01.004"
+PUBLIC_CO2_UPTAKE_BIOGENIC_NAME = "carbon dioxide (biogenic)"
+
+_BARE_BA_CODE_RE = re.compile(r"^[A-Z]{2,6}$")
 
 # Protected read-only st=100 assets under USLCI owner (NEVER mutate or delete!)
 PROTECTED_ST100_CONTACTS = frozenset({"0dacb2f1-0b45-5a36-9e68-041480876c0d"})
@@ -300,6 +323,178 @@ def load_b2_map(b2_dir: Path, subdir: str) -> dict[str, dict[str, Any]]:
     return out
 
 
+def build_provider_mix_and_location(
+    old_mlt: str,
+    *,
+    provider_suffix: str,
+    provider_loc_code: str = "",
+    known_location_codes: Collection[str] = (),
+) -> str:
+    """C-11(5): Replace leaked stale balancing-area prefixes (e.g. `AZPS`/`MISO`) with the provider's actual BA."""
+    cleaned_old = (old_mlt or "").strip()
+    prov_loc = (provider_loc_code or "").strip()
+    known = {str(c).strip() for c in known_location_codes if str(c).strip()}
+
+    def _is_bare_loc_code(token: str) -> bool:
+        tok = token.strip()
+        return bool(tok) and (tok in known or bool(_BARE_BA_CODE_RE.match(tok)))
+
+    if not cleaned_old:
+        return f"{prov_loc}, provider: {provider_suffix}" if prov_loc else f"provider: {provider_suffix}"
+
+    if _is_bare_loc_code(cleaned_old):
+        prefix = prov_loc or cleaned_old
+        return f"{prefix}, provider: {provider_suffix}"
+
+    # Also catch leading `<STALE_BA>, <rest>` or `<STALE_BA>; <rest>` prefixes.
+    m_pref = re.match(r"^([A-Za-z0-9_-]{2,8})\s*([,;])\s*(.+)$", cleaned_old)
+    if m_pref and _is_bare_loc_code(m_pref.group(1)):
+        stale_code, sep, rest = m_pref.group(1), m_pref.group(2), m_pref.group(3).strip()
+        if prov_loc and stale_code != prov_loc:
+            cleaned_old = f"{prov_loc}{sep} {rest}"
+
+    return f"{cleaned_old}, provider: {provider_suffix}"
+
+
+def apply_elementary_exchange_rewire(
+    ex: dict[str, Any],
+    *,
+    orig_fid: str,
+    src_flow: Mapping[str, Any] | None,
+    ef_dec: Mapping[str, Any] | None,
+    pub_ef_desc: Mapping[str, Any],
+    rewire_stats: Counter[str],
+) -> bool:
+    """Rewire one elementary exchange preserving C-06 normalized direction/sign and enforcing C-10 & C-11(3).
+
+    Returns True if rewritten to a public st=100 flow, False if kept private.
+    """
+    ref = ex.get("referenceToFlowDataSet")
+    if not isinstance(ref, dict):
+        return False
+    src_name = str((src_flow or {}).get("name") or "") or get_en_text(ref.get("common:shortDescription"))
+    src_cat = str((src_flow or {}).get("category") or "")
+    ex_dir = str(ex.get("exchangeDirection") or "").strip()
+    try:
+        cur_amt = float(str(ex.get("resultingAmount") if ex.get("resultingAmount") is not None else ex.get("meanAmount") or "0"))
+    except ValueError:
+        cur_amt = 0.0
+
+    # C-11(3): Guard positive `Input` air CO2 uptake (e.g., `e281027f` PLA resin) from mapping onto fossil air
+    # emission `08a91e70-...-923d`; route cleanly to public biogenic resource-from-air uptake `da174fac`.
+    is_input_co2_air_uptake = (
+        ex_dir == "Input"
+        and cur_amt > 0.0
+        and (
+            orig_fid.lower() in PUBLIC_CO2_AIR_FOSSIL_IDS
+            or (
+                "carbon dioxide" in src_name.lower()
+                and (
+                    ("emission" in src_cat.lower() and "air" in src_cat.lower())
+                    or (ef_dec is not None and str(ef_dec.get("canonical_id") or "").lower() in PUBLIC_CO2_AIR_FOSSIL_IDS)
+                )
+            )
+        )
+    )
+    if is_input_co2_air_uptake:
+        cid = PUBLIC_CO2_UPTAKE_BIOGENIC_ID
+        cver = PUBLIC_CO2_UPTAKE_BIOGENIC_VERSION
+        cname = PUBLIC_CO2_UPTAKE_BIOGENIC_NAME
+        ref["@refObjectId"] = cid
+        ref["@version"] = cver
+        ref["@uri"] = f"../flows/{cid}_{cver}.xml"
+        pub_key = f"{cid}@{cver}"
+        ref["common:shortDescription"] = (
+            copy.deepcopy(pub_ef_desc[pub_key]) if pub_key in pub_ef_desc else make_lang_en(cname)
+        )
+        rewire_stats["ef_co2_input_uptake_rerouted_biogenic"] += 1
+        rewire_stats["ef_reused_public"] += 1
+        return True
+
+    if not ef_dec:
+        return False
+
+    cid = str(ef_dec["canonical_id"]).lower()
+    cver = str(ef_dec["canonical_version"])
+    cname = str(ef_dec.get("canonical_name") or orig_fid)
+    mult = float(ef_dec.get("unit_multiplier", 1.0))
+    ref["@refObjectId"] = cid
+    ref["@version"] = cver
+    ref["@uri"] = f"../flows/{cid}_{cver}.xml"
+    pub_key = f"{cid}@{cver}"
+    ref["common:shortDescription"] = (
+        copy.deepcopy(pub_ef_desc[pub_key]) if pub_key in pub_ef_desc else make_lang_en(cname)
+    )
+    if abs(mult - 1.0) > 1e-12:
+        for field in ("meanAmount", "resultingAmount", "minimumAmount", "maximumAmount"):
+            if field in ex and ex[field] is not None:
+                try:
+                    ex[field] = fmt_num(float(str(ex[field])) * mult)
+                except ValueError:
+                    pass
+        rewire_stats["ef_unit_scaled"] += 1
+
+    # C-10: Flip `Transformation, to` land-use exchanges from Input -> Output to align with EF 3.1 `b2ad6890`.
+    target_dir = str(ef_dec.get("target_exchange_direction") or "").strip()
+    if not target_dir and ef_guards.is_land_transformation_to(src_name, cname, src_cat):
+        target_dir = "Output"
+    if target_dir and ex_dir != target_dir:
+        ex["exchangeDirection"] = target_dir
+        rewire_stats["ef_land_trans_to_output_flipped"] += 1
+
+    rewire_stats["ef_reused_public"] += 1
+    return True
+
+
+def normalize_or_preserve_avoided_product_exchange(
+    ex: dict[str, Any],
+    *,
+    sex: Mapping[str, Any] | None,
+    flow_type: str,
+    rewire_stats: Counter[str],
+) -> bool:
+    """Preserve post-C-03 negative avoided-product exchanges cleanly; normalize legacy positive pre-C-03 ones.
+
+    Returns True when the exchange represents an avoided-product credit (never a provider).
+    """
+    is_avoided_src = bool((sex or {}).get("isAvoidedProduct"))
+    try:
+        amt = float(str(ex.get("resultingAmount") if ex.get("resultingAmount") is not None else ex.get("meanAmount") or "0"))
+    except ValueError:
+        amt = 0.0
+    if not is_avoided_src and amt >= 0.0:
+        return False
+
+    canonical_dir = "Output" if flow_type in ("WASTE_FLOW", "Waste flow") else "Input"
+    if is_avoided_src:
+        if ex.get("exchangeDirection") != canonical_dir:
+            ex["exchangeDirection"] = canonical_dir
+        if amt > 0.0:
+            # Legacy pre-C-03 b2 output had positive amount -> normalize to negative credit.
+            for field in ("meanAmount", "resultingAmount"):
+                if field in ex and ex[field] is not None:
+                    try:
+                        ex[field] = fmt_num(-abs(float(str(ex[field]))))
+                    except ValueError:
+                        pass
+            min_v = ex.get("minimumAmount")
+            max_v = ex.get("maximumAmount")
+            if min_v is not None or max_v is not None:
+                try:
+                    new_min = fmt_num(-float(str(max_v))) if max_v is not None else None
+                    new_max = fmt_num(-float(str(min_v))) if min_v is not None else None
+                    if new_min is not None:
+                        ex["minimumAmount"] = new_min
+                    if new_max is not None:
+                        ex["maximumAmount"] = new_max
+                except ValueError:
+                    pass
+            rewire_stats["avoided_product_legacy_normalized"] += 1
+        else:
+            rewire_stats["avoided_product_preserved"] += 1
+    return True
+
+
 def compute_coproduct_specs(src_procs: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     """Identify all consumed non-QRef co-product (flow_id, parent_proc_id) pairs in merged_source_09_elci."""
     qref_providers: dict[str, set[str]] = defaultdict(set)
@@ -316,7 +511,10 @@ def compute_coproduct_specs(src_procs: dict[str, dict[str, Any]]) -> list[dict[s
             fid = str(f["@id"]).lower()
             is_in = bool(ex.get("isInput"))
             is_qref = bool(ex.get("isQuantitativeReference"))
-            is_provider = (ft == "PRODUCT_FLOW" and not is_in) or (ft == "WASTE_FLOW" and is_in)
+            is_avoided = bool(ex.get("isAvoidedProduct"))
+            is_provider = (not is_avoided) and (
+                (ft == "PRODUCT_FLOW" and not is_in) or (ft == "WASTE_FLOW" and is_in)
+            )
             if is_provider:
                 if is_qref:
                     qref_providers[fid].add(pid)
@@ -352,8 +550,9 @@ def build_coproduct_tidas_process(
     coprod_flow_id: str,
     coprod_flow_name: str,
     parent_src: dict[str, Any],
+    coprod_flow_type: str | None = None,
 ) -> dict[str, Any]:
-    """Create a clean allocated single-QRef TIDAS process dataset for a non-QRef co-product."""
+    """Create a clean allocated single-QRef TIDAS process dataset for a non-QRef co-product (C-07 fixed)."""
     doc = copy.deepcopy(parent_doc)
     pds = doc["processDataSet"]
     pi = pds["processInformation"]
@@ -365,45 +564,75 @@ def build_coproduct_tidas_process(
     parent_bn = get_en_text(nm.get("baseName")) or str(parent_src.get("name") or "")
     nm["baseName"] = make_lang_en(f"{parent_bn} [Co-product: {coprod_flow_name}]", 500)
 
-    # Identify all co-product internal IDs and target co-product internal ID in TIDAS exchanges
+    # Infer exact flow type from source exchanges if caller did not pass it explicitly.
+    inferred_ft = coprod_flow_type
+    if not inferred_ft:
+        for sex in parent_src.get("exchanges") or []:
+            sf = sex.get("flow") or {}
+            if str(sf.get("@id") or "").lower() == coprod_flow_id.lower() and sf.get("flowType"):
+                inferred_ft = str(sf["flowType"])
+                break
+    expected_provider_dir = "Input" if inferred_ft in ("WASTE_FLOW", "Waste flow") else "Output"
+
+    # Identify all co-product internal IDs and target co-product internal ID in TIDAS exchanges.
     exs = as_list((pds.get("exchanges") or {}).get("exchange"))
     qref_iid = str((pi.get("quantitativeReference") or {}).get("referenceToReferenceFlow") or "")
+    src_ex_by_iid: dict[str, dict[str, Any]] = {
+        str(idx + 1): sex for idx, sex in enumerate(parent_src.get("exchanges") or [])
+    }
 
-    # Identify product outputs / waste inputs from source exchanges to know which IIDs are co-products
+    # Pass 1: Collect ALL `@internalReferenceToCoProduct` allocation target IIDs first.
+    alloc_target_iids: set[str] = set()
     coprod_iids: set[str] = set()
-    target_iid: str | None = None
-    target_ex_amt: float = 0.0
+    if qref_iid:
+        coprod_iids.add(qref_iid)
+    for ex in exs:
+        allocs = as_list(((ex.get("allocations") or {}).get("allocation")))
+        for a in allocs:
+            if isinstance(a, dict) and a.get("@internalReferenceToCoProduct"):
+                aiid = str(a["@internalReferenceToCoProduct"])
+                alloc_target_iids.add(aiid)
+                coprod_iids.add(aiid)
+
+    # Pass 2 (C-07): Strictly enforce provider direction by flow type (Product -> Output, Waste -> Input),
+    # exclude avoided products and non-positive amounts, and PREFER `@internalReferenceToCoProduct` matches!
+    provider_candidates: list[tuple[int, int, float, str, float]] = []
     for ex in exs:
         iid = str(ex.get("@dataSetInternalID") or "")
         ref = ex.get("referenceToFlowDataSet") or {}
         fid = str(ref.get("@refObjectId") or "").lower()
-        direction = str(ex.get("exchangeDirection") or "")
-        # Detect co-products: QRef OR referenced as @internalReferenceToCoProduct OR matching coprod_flow_id output
-        if iid == qref_iid:
-            coprod_iids.add(iid)
-        allocs = as_list(((ex.get("allocations") or {}).get("allocation")))
-        for a in allocs:
-            if isinstance(a, dict) and a.get("@internalReferenceToCoProduct"):
-                coprod_iids.add(str(a["@internalReferenceToCoProduct"]))
-        if fid == coprod_flow_id and target_iid is None:
-            # Check direction matches provider (Output for product, Input for waste)
-            if direction == "Output" or iid != qref_iid:
-                target_iid = iid
-                try:
-                    target_ex_amt = float(str(ex.get("meanAmount") or ex.get("resultingAmount") or "0"))
-                except ValueError:
-                    target_ex_amt = 0.0
+        if fid != coprod_flow_id.lower():
+            continue
+        direction = str(ex.get("exchangeDirection") or "").strip()
+        if direction != expected_provider_dir:
+            continue
+        sex = src_ex_by_iid.get(iid)
+        if sex is not None and bool(sex.get("isAvoidedProduct")):
+            continue
+        try:
+            amt = float(str(ex.get("resultingAmount") if ex.get("resultingAmount") is not None else ex.get("meanAmount") or "0"))
+        except ValueError:
+            amt = 0.0
+        if amt <= 0.0:
+            continue
+        is_alloc_target = 1 if iid in alloc_target_iids else 0
+        is_non_qref = 1 if iid != qref_iid else 0
+        provider_candidates.append((is_alloc_target, is_non_qref, amt, iid, amt))
 
-    if target_iid is None:
-        raise RuntimeError(f"Could not locate co-product flow {coprod_flow_id} in parent {parent_src.get('@id')}")
+    if not provider_candidates:
+        raise RuntimeError(
+            f"Could not locate provider-direction ({expected_provider_dir}) co-product flow "
+            f"{coprod_flow_id} ({inferred_ft or 'PRODUCT_FLOW'}) in parent {parent_src.get('@id')}"
+        )
+
+    # Highest priority: allocation target -> non-parent-QRef -> largest positive amount -> deterministic iid
+    provider_candidates.sort(key=lambda item: (-item[0], -item[1], -item[2], item[3]))
+    target_iid = provider_candidates[0][3]
+    target_ex_amt = provider_candidates[0][4]
     coprod_iids.add(target_iid)
 
     # Check if parent had any explicit allocation entries for target_iid
-    has_alloc_entries = any(
-        isinstance(a, dict) and str(a.get("@internalReferenceToCoProduct") or "") == target_iid
-        for ex in exs
-        for a in as_list(((ex.get("allocations") or {}).get("allocation")))
-    )
+    has_alloc_entries = target_iid in alloc_target_iids
 
     # Build allocated single-QRef exchange list
     new_exs: list[dict[str, Any]] = []
@@ -441,7 +670,7 @@ def build_coproduct_tidas_process(
 
         ex_copy = copy.deepcopy(ex)
         ex_copy.pop("allocations", None)
-        for field in ("meanAmount", "resultingAmount"):
+        for field in ("meanAmount", "resultingAmount", "minimumAmount", "maximumAmount"):
             if field in ex_copy and ex_copy[field] is not None:
                 try:
                     v = float(str(ex_copy[field])) * frac
@@ -638,6 +867,7 @@ def main() -> None:
         orig_flow_id: str,
         version: str,
         provider_suffix: str | None = None,
+        provider_loc_code: str = "",
         provider_ilcd_loc: str | None = None,
     ) -> tuple[dict[str, Any], str]:
         doc = strip_prohibited_metadata(copy.deepcopy(base_b2_doc))
@@ -670,11 +900,17 @@ def main() -> None:
         bn_txt = get_en_text(nm.get("baseName")).replace(";", ",")
         nm["baseName"] = make_lang_en(bn_txt or orig_flow_id, 500)
 
+        known_loc_codes = {v["source_code"] for v in loc_dec.values()}
         ft = str(((fds.get("modellingAndValidation") or {}).get("LCIMethod") or {}).get("typeOfDataSet") or "")
         if ft != "Elementary flow":
             if provider_suffix:
                 old_mlt = get_en_text(nm.get("mixAndLocationTypes"))
-                merged_mlt = f"{old_mlt}, provider: {provider_suffix}" if old_mlt else f"provider: {provider_suffix}"
+                merged_mlt = build_provider_mix_and_location(
+                    old_mlt,
+                    provider_suffix=provider_suffix,
+                    provider_loc_code=provider_loc_code,
+                    known_location_codes=known_loc_codes,
+                )
                 nm["mixAndLocationTypes"] = make_lang_en(merged_mlt, 500)
             # Apply CPC 2.1 classification
             cdec = flow_cls.get(orig_flow_id)
@@ -749,6 +985,7 @@ def main() -> None:
             orig_flow_id=orig_fid,
             version=ver,
             provider_suffix=suffix,
+            provider_loc_code=p_loc_raw,
             provider_ilcd_loc=p_ilcd,
         )
         private_flow_meta[pf_id] = (ver, disp)
@@ -832,32 +1069,26 @@ def main() -> None:
 
             if ft == "ELEMENTARY_FLOW":
                 ef_dec = ef_map.get(orig_fid)
-                if ef_dec:
-                    cid = ef_dec["canonical_id"]
-                    cver = ef_dec["canonical_version"]
-                    cname = ef_dec.get("canonical_name") or orig_fid
-                    mult = float(ef_dec.get("unit_multiplier", 1.0))
-                    ref["@refObjectId"] = cid
-                    ref["@version"] = cver
-                    ref["@uri"] = f"../flows/{cid}_{cver}.xml"
-                    pub_key = f"{cid}@{cver}"
-                    if pub_key not in pub_ef_desc:
-                        raise RuntimeError(f"Missing exact public st=100 shortDescription for {pub_key}")
-                    ref["common:shortDescription"] = copy.deepcopy(pub_ef_desc[pub_key])
-                    if abs(mult - 1.0) > 1e-12:
-                        for field in ("meanAmount", "resultingAmount"):
-                            if field in ex and ex[field] is not None:
-                                try:
-                                    ex[field] = fmt_num(float(str(ex[field])) * mult)
-                                except ValueError:
-                                    pass
-                        rewire_stats["ef_unit_scaled"] += 1
-                    rewire_stats["ef_reused_public"] += 1
-                else:
+                reused_pub = apply_elementary_exchange_rewire(
+                    ex,
+                    orig_fid=orig_fid,
+                    src_flow=src_flow,
+                    ef_dec=ef_dec,
+                    pub_ef_desc=pub_ef_desc,
+                    rewire_stats=rewire_stats,
+                )
+                if not reused_pub:
                     referenced_base_private_flows.add(orig_fid)
                     rewire_stats["ef_kept_private"] += 1
             else:
-                # Product or Waste flow
+                # Product or Waste flow (preserve C-03 avoided-product negative amounts & canonical direction!)
+                sex = src_ex_by_iid.get(iid)
+                is_avoided = normalize_or_preserve_avoided_product_exchange(
+                    ex,
+                    sex=sex,
+                    flow_type=ft,
+                    rewire_stats=rewire_stats,
+                )
                 if args.enable_provider_flows and orig_fid in multi_provider_flows:
                     if iid == qref_iid:
                         # Provider side (QRef of this process)
@@ -870,14 +1101,15 @@ def main() -> None:
                         rewire_stats["mp_qref_rewired"] += 1
                     else:
                         # Consumer side (or non-QRef co-product output on parent process)
-                        sex = src_ex_by_iid.get(iid)
                         if sex is not None:
                             s_fid = str(((sex.get("flow") or {}).get("@id") or "")).lower()
                             if s_fid != orig_fid:
                                 raise RuntimeError(f"Exchange alignment mismatch in {pid} iid={iid}: {s_fid} != {orig_fid}")
                         dp_raw = str(((sex.get("defaultProvider") or {}).get("@id") or "")).lower() if sex else ""
                         is_in = bool(sex.get("isInput")) if sex else (ex.get("exchangeDirection") == "Input")
-                        is_prov_dir = (ft == "PRODUCT_FLOW" and not is_in) or (ft == "WASTE_FLOW" and is_in)
+                        is_prov_dir = (not is_avoided) and (
+                            (ft == "PRODUCT_FLOW" and not is_in) or (ft == "WASTE_FLOW" and is_in)
+                        )
                         if is_prov_dir:
                             # Non-QRef co-product output on parent process -> keep base flow or co-product provider flow
                             eff_prov = coprod_proc_by_pair.get((orig_fid, parent_pid))
@@ -936,12 +1168,14 @@ def main() -> None:
         ppid = s["parent_process_id"]
         cfid = s["coprod_flow_id"]
         cf_name = str(src_flows[cfid].get("name") or cfid)
+        cf_type = str(src_flows[cfid].get("flowType") or "PRODUCT_FLOW")
         coprod_base_doc = build_coproduct_tidas_process(
             b2_procs[ppid],
             coprod_proc_id=cpid,
             coprod_flow_id=cfid,
             coprod_flow_name=cf_name,
             parent_src=src_procs[ppid],
+            coprod_flow_type=cf_type,
         )
         ver, doc, action = build_and_rewire_process(coprod_base_doc, pid=cpid, parent_pid=ppid, is_coprod=True)
         candidate_procs[cpid] = (ver, doc, action)

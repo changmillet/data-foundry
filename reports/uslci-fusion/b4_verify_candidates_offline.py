@@ -9,6 +9,8 @@ Runs BEFORE any CLI remote write:
      union live DB public st=100 + retained USLCI support rows.
   3. Protected st=100 asset non-mutation/non-deletion guard.
   4. Hawkins-Simon + Tarjan SCC + Sparse LU matrix readiness gate (`validate_matrix_readiness.py`).
+  5. C-12 mechanical release QA redlines (dual-direction elementary flows, negative technosphere
+     inventory & sign audit, and Rust worker C-01/C-02 compatibility).
 """
 
 from __future__ import annotations
@@ -23,7 +25,11 @@ import sys
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+_REPORTS_DIR = str(Path(__file__).resolve().parent.parent)
+if _REPORTS_DIR not in sys.path:
+    sys.path.insert(0, _REPORTS_DIR)
 import _common  # noqa: E402
+from _fusion_lib import verify as fusion_verify  # noqa: E402
 
 
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
@@ -57,9 +63,59 @@ def collect_global_refs(node: Any, out: list[tuple[str, str, str, str]]) -> None
             collect_global_refs(v, out)
 
 
+def run_offline_qa_redlines(
+    process_docs: list[dict[str, Any]],
+    *,
+    flow_types_by_id: dict[str, str],
+    characterized_flow_ids: set[str] | None = None,
+    allow_avoided_burden: bool = True,
+) -> dict[str, Any]:
+    """Run C-12 pre-write mechanical QA redlines (dual-direction EF + negative technosphere + worker C-01/C-02 compat)."""
+    worker_compat = fusion_verify.evaluate_worker_aligned_technosphere_compatibility(
+        process_docs,
+        flow_types_by_id=flow_types_by_id,
+        characterized_flow_ids=characterized_flow_ids,
+        allow_avoided_burden=allow_avoided_burden,
+    )
+    return {
+        "status": worker_compat["status"],
+        "worker_aligned_compatibility": worker_compat,
+    }
+
+
+def _load_characterized_flow_ids(snap_dir: Path) -> set[str] | None:
+    lcia_path = snap_dir / "public_lciamethods_st100.jsonl.gz"
+    if not lcia_path.is_file():
+        return None
+    char_ids: set[str] = set()
+    with gzip.open(lcia_path, "rt", encoding="utf-8") as fh:
+        for line in fh:
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            lds = (row.get("json_ordered") or row.get("json") or {}).get("LCIAMethodDataSet") or {}
+            facs = (lds.get("characterisationFactors") or {}).get("factor")
+            if isinstance(facs, dict):
+                facs = [facs]
+            if not isinstance(facs, list):
+                continue
+            for f in facs:
+                if not isinstance(f, dict):
+                    continue
+                fid = str(((f.get("referenceToFlowDataSet") or {}).get("@refObjectId") or "")).strip().lower()
+                if fid:
+                    char_ids.add(fid)
+    return char_ids
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--cand-subdir", default="b3_candidates")
+    ap.add_argument(
+        "--disallow-avoided-burden",
+        action="store_true",
+        help="Fail closed if any net-negative avoided-burden technosphere exchange is present.",
+    )
     args = ap.parse_args()
 
     ws = _common.resolve_workspace_dir()
@@ -103,11 +159,15 @@ def main() -> None:
     for m in sup["unitgroups"].values():
         if "target_id" in m:
             known_pairs["unitgroups"].add((m["target_id"].lower(), m["version"]))
+    flow_types_by_id: dict[str, str] = {}
     with gzip.open(snap_dir / "public_st100_flows_meta.jsonl.gz", "rt", encoding="utf-8") as fh:
         for line in fh:
             if line.strip():
                 r = json.loads(line)
-                known_pairs["flows"].add((str(r["id"]).lower(), str(r["version"])))
+                fid_l = str(r["id"]).lower()
+                known_pairs["flows"].add((fid_l, str(r["version"])))
+                if r.get("flow_type"):
+                    flow_types_by_id[fid_l] = str(r["flow_type"])
     for fn, tbl in [
         ("ref_closure_contacts.jsonl.gz", "contacts"),
         ("ref_closure_sources.jsonl.gz", "sources"),
@@ -119,7 +179,10 @@ def main() -> None:
             for line in fh:
                 if line.strip():
                     r = json.loads(line)
-                    known_pairs[tbl].add((str(r["id"]).lower(), str(r["version"])))
+                    rid_l = str(r["id"]).lower()
+                    known_pairs[tbl].add((rid_l, str(r["version"])))
+                    if tbl == "flows" and r.get("flow_type"):
+                        flow_types_by_id.setdefault(rid_l, str(r["flow_type"]))
 
     # Load candidates
     delta_entries = json.loads((cand_dir / "b3_delta_entries.json").read_text(encoding="utf-8"))
@@ -154,6 +217,7 @@ def main() -> None:
     sentinel_ts_count = 0
     conversion_gap_count = 0
     matrix_records: list[Any] = []
+    process_docs: list[dict[str, Any]] = []
     validated_counts = Counter()
 
     for tbl in ("contacts", "sources", "flows", "processes"):
@@ -207,7 +271,17 @@ def main() -> None:
                 if sd_txt and UUID_RE.match(sd_txt.strip()):
                     raw_uuid_sd_count += 1
 
+            if tbl == "flows":
+                ft = str(
+                    (((doc.get("flowDataSet") or {}).get("modellingAndValidation") or {}).get("LCIMethod") or {}).get(
+                        "typeOfDataSet"
+                    )
+                    or ""
+                )
+                if ft:
+                    flow_types_by_id[did] = ft
             if tbl == "processes":
+                process_docs.append({"id": did, "version": ver, "doc": doc})
                 matrix_records.append(
                     vmr.ProcessRecord(
                         process_id=did,
@@ -223,6 +297,15 @@ def main() -> None:
         fail_on_raw_self_loop=True,
         check_solve=True,
         full_solve=True,
+    )
+
+    # 4. C-12 mechanical release QA redlines (dual-direction EF + negative technosphere + worker C-01/C-02 compat)
+    characterized_flow_ids = _load_characterized_flow_ids(snap_dir)
+    release_qa_redlines = run_offline_qa_redlines(
+        process_docs,
+        flow_types_by_id=flow_types_by_id,
+        characterized_flow_ids=characterized_flow_ids,
+        allow_avoided_burden=not args.disallow_avoided_burden,
     )
 
     summary = {
@@ -242,6 +325,7 @@ def main() -> None:
             "advisory_count": len(matrix_report.get("advisories") or []),
             "solve": matrix_report.get("solve"),
         },
+        "release_qa_redlines": release_qa_redlines,
         "sample_schema_errors": schema_errors[:15],
         "sample_hygiene_errors": hygiene_errors[:15],
         "sample_unresolved_refs": unresolved_refs[:15],
@@ -257,6 +341,7 @@ def main() -> None:
         and sentinel_ts_count == 0
         and conversion_gap_count == 0
         and summary["matrix_readiness"]["status"] == "passed"
+        and release_qa_redlines["status"] == "PASS"
     )
     sys.exit(0 if ok else 1)
 
