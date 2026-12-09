@@ -359,6 +359,7 @@ def audit_dual_direction_elementary_flows(
     flow_types_by_id: Mapping[str, str] | None = None,
     characterized_flow_ids: Collection[str] | None = None,
     ignore_zero_amount: bool = True,
+    require_nonempty: bool = False,
     max_samples: int = 50,
 ) -> dict[str, Any]:
     """Mechanical redline: detect any `(flow_id, flow_version)` elementary flow appearing in both Input and Output."""
@@ -418,8 +419,9 @@ def audit_dual_direction_elementary_flows(
     conflicts.sort(key=lambda item: (-item["total_exchanges"], item["flow_id"], item["flow_version"]))
     char_conflicts = sum(1 for c in conflicts if c["is_characterized"] is True)
 
+    passed = len(conflicts) == 0 and (not require_nonempty or scanned_exchanges > 0)
     return {
-        "status": "PASS" if len(conflicts) == 0 else "FAIL",
+        "status": "PASS" if passed else "FAIL",
         "elementary_exchanges_scanned": scanned_exchanges,
         "unique_elementary_flow_versions": len(seen),
         "dual_direction_flow_count": len(conflicts),
@@ -562,12 +564,11 @@ def audit_zero_benchmark_and_unit_mismatch(
                 )
             continue
 
-        # 2) Same-value / unit-mismatch disguise check (e.g., `y` vs `hr` while ratio stays ~1.0).
+        # 2) Same-value / unit-mismatch disguise check (e.g., `y` vs `hr`, or cross-dimension `kg` vs `m3`, while ratio stays ~1.0).
         bu_info = _UNIT_DIMENSION_SCALE.get(_normalize_unit_token(bunit_raw))
         cu_info = _UNIT_DIMENSION_SCALE.get(_normalize_unit_token(cunit_raw))
-        if bu_info and cu_info and bu_info[0] == cu_info[0]:
-            scale_factor = bu_info[1] / cu_info[1]
-            if abs(scale_factor - 1.0) > 0.05:
+        if bu_info and cu_info:
+            if bu_info[0] != cu_info[0]:
                 ratio = cval / bval
                 if unit_mismatch_ratio_low <= ratio <= unit_mismatch_ratio_high:
                     attributed = _is_valid_attribution(attr_map.get(pid))
@@ -577,16 +578,45 @@ def audit_zero_benchmark_and_unit_mismatch(
                             "process_name": pname,
                             "benchmark_unit": bunit_raw,
                             "calculated_unit": cunit_raw,
-                            "expected_unit_scale_factor": round(scale_factor, 6),
+                            "benchmark_dimension": bu_info[0],
+                            "calculated_dimension": cu_info[0],
+                            "expected_unit_scale_factor": None,
                             "observed_ratio": round(ratio, 6),
                             "benchmark_value": bval,
                             "calculated_value": cval,
                             "attributed": attributed,
                         }
                     )
+            else:
+                scale_factor = bu_info[1] / cu_info[1]
+                if abs(scale_factor - 1.0) > 0.05:
+                    ratio = cval / bval
+                    if unit_mismatch_ratio_low <= ratio <= unit_mismatch_ratio_high:
+                        attributed = _is_valid_attribution(attr_map.get(pid))
+                        same_value_unit_mismatches.append(
+                            {
+                                "process_id": pid,
+                                "process_name": pname,
+                                "benchmark_unit": bunit_raw,
+                                "calculated_unit": cunit_raw,
+                                "benchmark_dimension": bu_info[0],
+                                "calculated_dimension": cu_info[0],
+                                "expected_unit_scale_factor": round(scale_factor, 6),
+                                "observed_ratio": round(ratio, 6),
+                                "benchmark_value": bval,
+                                "calculated_value": cval,
+                                "attributed": attributed,
+                            }
+                        )
 
     zero_bench_spikes.sort(key=lambda item: (-abs(item["calculated_value"]), item["process_id"]))
-    same_value_unit_mismatches.sort(key=lambda item: (-abs(item["expected_unit_scale_factor"]), item["process_id"]))
+    same_value_unit_mismatches.sort(
+        key=lambda item: (
+            0 if item["expected_unit_scale_factor"] is None else 1,
+            -abs(item["expected_unit_scale_factor"] or 0.0),
+            item["process_id"],
+        )
+    )
 
     unattributed_zero = [item for item in zero_bench_spikes if not item["attributed"]]
     unattributed_unit = [item for item in same_value_unit_mismatches if not item["attributed"]]
@@ -622,6 +652,7 @@ def evaluate_benchmark_deviation_gate(
     threshold_pct: float = 10.0,
     min_benchmark_abs: float = 1e-12,
     attributions: Mapping[str, Mapping[str, Any]] | None = None,
+    require_nonempty: bool = False,
     max_samples: int = 50,
 ) -> dict[str, Any]:
     """Fail-closed `>threshold_pct` benchmark deviation gate requiring explicit per-process attribution."""
@@ -666,8 +697,9 @@ def evaluate_benchmark_deviation_gate(
     outliers.sort(key=lambda item: (-item["deviation_pct"], item["process_id"]))
     unattributed.sort(key=lambda item: (-item["deviation_pct"], item["process_id"]))
 
+    passed = len(unattributed) == 0 and (not require_nonempty or evaluated > 0)
     return {
-        "status": "PASS" if len(unattributed) == 0 else "FAIL",
+        "status": "PASS" if passed else "FAIL",
         "threshold_pct": threshold_pct,
         "evaluated_count": evaluated,
         "gt_threshold_count": len(outliers),

@@ -42,7 +42,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 import copy
 import csv
 from datetime import datetime, timezone
@@ -495,6 +495,15 @@ BLOCKED_LEGACY_ELCD_UUIDS: frozenset[str] = frozenset(
     }
 )
 
+# EF-16: PR #3 zero-CF duplicate non-agricultural soil flows that must NEVER shadow characterized soil flows.
+BLOCKED_EF16_DUPLICATE_SOIL_UUIDS: frozenset[str] = frozenset(
+    {
+        "7bd57a67-e05a-426a-9b97-16638d41fad9",  # Duplicate Silicon (non-agricultural soil, CF=0)
+        "84ae695d-4e87-4e02-9152-261516d4975d",  # Duplicate Phosphorus (non-agricultural soil, CF=0)
+        "8d467a31-5ee4-4890-83ea-d7d191034dfc",  # Duplicate Oils, unspecified (non-agricultural soil, CF=0)
+    }
+)
+
 # EF-05: Water `Nitrogen, organic bound` flows wrongly tagged with N2 CAS 7727-37-9.
 BLOCKED_EF05_N2_WRONG_CAS_UUIDS: frozenset[str] = frozenset(
     {
@@ -610,10 +619,7 @@ def ensure_list(val: Any) -> list[Any]:
 
 
 def norm_cas(cas: str | None) -> str:
-    if not cas:
-        return ""
-    s = re.sub(r"\s+", "", str(cas)).lstrip("0")
-    return s
+    return ef_guards.normalize_cas_number(cas)
 
 
 def norm_name(s: str) -> str:
@@ -879,9 +885,9 @@ def _is_candidate_blocked(
     cas: str,
     risk_family: str | None,
 ) -> bool:
-    """Block retired uncharacterized legacy ELCD flows, EF-05 N2 collisions, and unchar risk-family targets."""
+    """Block retired uncharacterized legacy ELCD flows, EF-16 duplicate soil flows, EF-05 N2 collisions, and unchar risk-family targets."""
     cid = str(cand.get("id") or "").lower()
-    if cid in BLOCKED_LEGACY_ELCD_UUIDS:
+    if cid in BLOCKED_LEGACY_ELCD_UUIDS or cid in BLOCKED_EF16_DUPLICATE_SOIL_UUIDS:
         return True
     if ef_guards.is_legacy_uncharacterized_elcd_flow(
         str(cand.get("version") or ""),
@@ -901,14 +907,38 @@ def _is_candidate_blocked(
         else:
             if cid in BLOCKED_EF05_N2_WRONG_CAS_UUIDS or "organic bound" in cand_en_norm:
                 return True
-    # EF-03 / EF-11..EF-15 risk families require EF 3.1 characterized targets (`is_ef31_char=True`).
+    # EF-03 / EF-11..EF-16 risk families require EF 3.1 characterized targets (`is_ef31_char=True`).
     if risk_family is not None and not bool(cand.get("is_ef31_char")):
         return True
-    if ef_guards.classify_ef31_risk_family(str(cand.get("en") or ""), str(cand.get("cas") or "")) is not None and not bool(
-        cand.get("is_ef31_char")
-    ):
+    if ef_guards.classify_ef31_risk_family(
+        str(cand.get("en") or ""),
+        str(cand.get("cas") or ""),
+        compartment=str(cand.get("comp") or ""),
+    ) is not None and not bool(cand.get("is_ef31_char")):
         return True
     return False
+
+
+def evaluate_bafu_stale_multiversion_st100(
+    pub_ef_st100_rows: Sequence[Mapping[str, Any]],
+    pub_proc_st100_rows: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """C-12 Redline #5: Audit multi-version `state_code=100` residuals across public flows and processes."""
+    tables = {
+        "flows": {
+            **verify.audit_stale_multiversion_st100(pub_ef_st100_rows, table_name="flows"),
+            "readonly_check_sql": verify.build_stale_multiversion_st100_sql("flows"),
+        },
+        "processes": {
+            **verify.audit_stale_multiversion_st100(pub_proc_st100_rows, table_name="processes"),
+            "readonly_check_sql": verify.build_stale_multiversion_st100_sql("processes"),
+        },
+    }
+    stale_ok = all(t["status"] == "PASS" for t in tables.values())
+    return {
+        "status": "PASS" if stale_ok else "FAIL",
+        "tables": tables,
+    }
 
 
 def match_bafu_elementary_flow(
@@ -935,7 +965,8 @@ def match_bafu_elementary_flow(
     cand_names = generate_candidate_names(bafu_en, src_cat_norm, src_sub_norm)
     norm_src_cas = norm_cas(cas)
     is_origin_sensitive = ef_guards.is_origin_sensitive_flow(bafu_en)
-    risk_family = ef_guards.classify_ef31_risk_family(bafu_en, norm_src_cas)
+    src_risk_comp = f"{src_cat_norm} / {src_sub_norm}"
+    risk_family = ef_guards.classify_ef31_risk_family(bafu_en, norm_src_cas, compartment=src_risk_comp)
     fluoro_key = detect_fluorinated_gas_rule_key(bafu_en, norm_src_cas)
 
     best_hit: tuple[int, int, str, dict[str, Any], float, str] | None = None
@@ -1223,6 +1254,7 @@ def build_cleaned_bafu_state() -> dict[str, Any]:
     # Index ALL 94,001 public st=100 elementary flows!
     print("[P3] Indexing 94,001 public st=100 elementary flows...")
     pub_ef_by_id: dict[str, dict[str, Any]] = {}
+    pub_ef_st100_rows: list[dict[str, Any]] = []
     pub_by_cas_comp: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     pub_by_name_comp: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     pub_by_syn_comp: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
@@ -1232,7 +1264,9 @@ def build_cleaned_bafu_state() -> dict[str, Any]:
         for line in fh:
             r = json.loads(line)
             fid = r["id"].lower()
-            en = get_en(r.get("base_name"))
+            ver = r["version"].strip()
+            pub_ef_st100_rows.append({"id": fid, "version": ver, "state_code": 100})
+            en = ef_guards.unescape_synonym_text(get_en(r.get("base_name")))
             zh = get_zh(r.get("base_name"))
             if en and zh:
                 pub_en_to_zh.setdefault(norm_name(en), zh)
@@ -1249,7 +1283,7 @@ def build_cleaned_bafu_state() -> dict[str, Any]:
                 fpid = str((fps[0].get("referenceToFlowPropertyDataSet") or {}).get("@refObjectId", "")).lower()
             entry = {
                 "id": fid,
-                "version": r["version"].strip(),
+                "version": ver,
                 "en": en,
                 "zh": zh,
                 "cas": cas,
@@ -1275,9 +1309,14 @@ def build_cleaned_bafu_state() -> dict[str, Any]:
 
     # Also harvest reviewed public st=100 process ZH names for T10
     pub_proc_en_to_zh: dict[str, str] = {}
+    pub_proc_st100_rows: list[dict[str, Any]] = []
     with gzip.open(SNAP_DIR / "public_st100_processes_qref.jsonl.gz", "rt", encoding="utf-8") as fh:
         for line in fh:
             r = json.loads(line)
+            if r.get("id") and r.get("version"):
+                pub_proc_st100_rows.append(
+                    {"id": str(r["id"]).lower(), "version": str(r["version"]).strip(), "state_code": 100}
+                )
             en = get_en(r.get("base_name") or r.get("name"))
             zh = get_zh(r.get("base_name") or r.get("name"))
             if en and zh:
@@ -1930,6 +1969,10 @@ def build_cleaned_bafu_state() -> dict[str, Any]:
         "char_platform_pairs": char_platform_pairs,
         "char_ef31_uuids": char_ef31_uuids,
         "pub_ef_by_id": pub_ef_by_id,
+        "pub_ef_st100_rows": pub_ef_st100_rows,
+        "pub_proc_st100_rows": pub_proc_st100_rows,
+        "ds_num_to_loc": ds_num_to_loc,
+        "ds_num_name_to_loc": ds_num_name_to_loc,
         "ef_ids": ef_ids,
         "t4_ef_map": t4_ef_map,
         "t4_tier_flows": t4_tier_flows,
@@ -2460,6 +2503,11 @@ def main(argv: list[str] | None = None) -> int:
         cc_bench_records_unchanged,
         threshold_pct=10.0,
         attributions=attributions,
+        require_nonempty=bool(cc_bench_records_unchanged),
+    )
+    qa_stale_st100 = evaluate_bafu_stale_multiversion_st100(
+        st.get("pub_ef_st100_rows") or [],
+        st.get("pub_proc_st100_rows") or [],
     )
     qa_worker_parity = verify.compare_solver_parity(
         cc_per_qref,
@@ -2477,6 +2525,7 @@ def main(argv: list[str] | None = None) -> int:
         "negative_technosphere_exchanges": qa_neg_tech,
         "zero_benchmark_and_unit_mismatch": qa_zero_and_unit,
         "gt_10pct_deviation_gate": qa_gt10_gate,
+        "stale_multiversion_st100": qa_stale_st100,
         "worker_solver_parity": qa_worker_parity,
         "worker_technosphere_compatibility": qa_worker_compat,
     }
@@ -2485,6 +2534,7 @@ def main(argv: list[str] | None = None) -> int:
         f"neg_tech={qa_neg_tech['status']} (neg_ex={qa_neg_tech['negative_technosphere_count']}, neg_qref={qa_neg_tech['negative_qref_count']}), "
         f"zero_and_unit={qa_zero_and_unit['status']} (zero_spikes={qa_zero_and_unit['zero_benchmark_spike_count']}, unit_mismatch={qa_zero_and_unit['same_value_unit_mismatch_count']}), "
         f"gt10_gate={qa_gt10_gate['status']} (unattr={qa_gt10_gate['unattributed_count']}/{qa_gt10_gate['gt_threshold_count']}), "
+        f"stale_st100={qa_stale_st100['status']}, "
         f"worker_parity={qa_worker_parity['status']}"
     )
 
@@ -2516,8 +2566,8 @@ def main(argv: list[str] | None = None) -> int:
         cols = [
             "bafu_flow_id", "bafu_name", "bafu_cas", "src_dir", "src_comp", "src_unit", "bafu_refs",
             "matched", "match_tier", "comp_fallback_level", "target_public_id", "target_public_ver",
-            "target_public_name", "target_public_comp", "target_public_unit", "amount_scale_from_src",
-            "scale_rule", "is_ef31_char", "is_nonreg_default",
+            "target_public_name", "target_public_comp", "target_public_unit", "target_exchange_direction",
+            "amount_scale_from_src", "scale_rule", "is_ef31_char", "is_nonreg_default",
         ]
         w = csv.DictWriter(fh, fieldnames=cols)
         w.writeheader()

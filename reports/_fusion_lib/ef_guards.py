@@ -103,15 +103,19 @@ EF03_MULTI_GWP_HFE_CAS: frozenset[str] = frozenset(
 # EF-11: Drag-increment corrupted Basic Violet 1..13 CAS.
 EF11_CORRUPTED_CAS: frozenset[str] = frozenset({"8004-87-3"})
 
-# EF-12: Toxicology-split CAS numbers sharing two distinct ECHA EC numbers / swapped EC-CAS / alpha emitters.
+# EF-12: Toxicology-split CAS numbers sharing two distinct ECHA EC numbers / swapped EC-CAS / alpha emitters (10/10).
 EF12_SPLIT_TOX_CAS: frozenset[str] = frozenset(
     {
-        "31795-24-1",
-        "42221-52-3",
-        "371756-75-1",
-        "55349-01-4",
+        "114772-54-2",
+        "140921-24-0",
         "143390-89-0",
+        "31795-24-1",
+        "371756-75-1",
+        "42221-52-3",
+        "4245-76-5",
+        "55349-01-4",
         "8006-64-2",
+        "89182-60-5",
     }
 )
 
@@ -124,10 +128,19 @@ EF12_RISK_NAME_PREFIXES: tuple[str, ...] = (
     "uranium alpha",
 )
 
-# EF-13: Ambiguous multi-CAS baseNames (e.g., polybutene vs 1-butene monomer).
+# EF-13: Ambiguous multi-CAS baseNames in EF 3.1 (10/10, e.g., polybutene vs 1-butene monomer).
 EF13_AMBIGUOUS_BASE_NAMES: frozenset[str] = frozenset(
     {
+        "1,3-benzenediamine",
+        "1-pentene",
+        "2,4-dihydroxy-n-(3-hydroxypropyl)-3,3-dimethylbutanamide",
+        "3,6-dimethyl-1,4-dioxane-2,5-dione",
+        "bis(2-ethylhexyl) but-2-enedioate",
         "butene",
+        "calcium dihydrogen phosphate",
+        "carbon",
+        "methyl 2-hydroxypropanoate",
+        "tridemorph",
     }
 )
 
@@ -136,6 +149,15 @@ EF15_DUPLICATE_MONOMER_NAMES: frozenset[str] = frozenset(
     {
         "methylene chloride",
         "hfe-216",
+    }
+)
+
+# EF-16: Duplicate non-agricultural / industrial soil flows introduced with CF=0 alongside characterized pairs.
+EF16_DUPLICATE_SOIL_NAMES: frozenset[str] = frozenset(
+    {
+        "oils, unspecified",
+        "phosphorus",
+        "silicon",
     }
 )
 
@@ -174,6 +196,33 @@ BLOCKED_DIRTY_SYNONYM_PAIRS: frozenset[tuple[str, str]] = frozenset(
 _WS_RE = re.compile(r"\s+")
 _LITERAL_NEWLINE_RE = re.compile(r"(?:\\n|/n)+")
 _CAS_RE = re.compile(r"^[0-9]{2,7}-[0-9]{2}-[0-9]$")
+_WATER_FLOW_NAME_RE = re.compile(
+    r"^(?:water\b|fresh\s*water\b|sea\s*water\b|salt\s*water\b|saline\s*water\b|"
+    r"brackish\s*water\b|ground\s*water\b|surface\s*water\b|river\s*water\b|"
+    r"lake\s*water\b|rain\s*water\b|green\s*water\b|blue\s*water\b|gr[ae]y\s*water\b|"
+    r"waste\s*water\b|reclaimed\s*water\b|recycled\s*water\b|cooling\s*water\b|"
+    r"process\s*water\b|drinking\s*water\b|tap\s*water\b|turbine\s*water\b|"
+    r"storm\s*water\b|fossil\s*water\b|deioni[sz]ed\s*water\b|distilled\s*water\b)",
+    re.IGNORECASE,
+)
+_NON_WATER_SUBSTRINGS: tuple[str, ...] = (
+    "water bodies",
+    "water body",
+    "water courses",
+    "water course",
+    "water power",
+    "in water",
+    "and water",
+    "reaction mass",
+    "raffinates",
+    "water-soluble",
+    "water soluble",
+    "heavy water",
+    "deuterium",
+    "water glass",
+    "ammonia water",
+    "lime water",
+)
 
 
 def normalize_ef_name(text: str) -> str:
@@ -260,10 +309,15 @@ def is_legacy_uncharacterized_elcd_flow(
     return ver == "03.00.000" and not is_ef31_char and not is_platform_char
 
 
-def classify_ef31_risk_family(name: str, cas: str | None = None) -> str | None:
-    """Classify whether a flow/CAS falls into an EF 3.1 risk family (`EF-03`, `EF-11`..`EF-16`)."""
+def classify_ef31_risk_family(
+    name: str,
+    cas: str | None = None,
+    compartment: str = "",
+) -> str | None:
+    """Classify whether a flow/CAS/compartment falls into an EF 3.1 risk family (`EF-03`, `EF-11`..`EF-16`)."""
     nl = normalize_ef_name(name)
     nc = normalize_cas_number(cas)
+    comp_l = normalize_ef_name(compartment)
     if (
         nc in EF03_SPLIT_PFC_CAS
         or nc in EF03_BAD_OR_UNCHAR_FLUORO_CAS
@@ -294,6 +348,10 @@ def classify_ef31_risk_family(name: str, cas: str | None = None) -> str | None:
         return "EF-13"
     if nl in EF15_DUPLICATE_MONOMER_NAMES or nc == "425-82-1":
         return "EF-15"
+    if nl in EF16_DUPLICATE_SOIL_NAMES and "soil" in comp_l and (
+        "industrial" in comp_l or "non-agricultural" in comp_l or "non agricultural" in comp_l
+    ):
+        return "EF-16"
     return None
 
 
@@ -364,25 +422,39 @@ def is_land_transformation_to(
 
 
 def classify_water_quality(name: str, category: str = "") -> str | None:
-    """Classify a water elementary flow as `saline`, `reclaimed`, `atmospheric`, or `fresh`.
+    """Classify a water elementary flow as `saline`, `reclaimed`, `atmospheric`, `air_emission`, or `fresh`.
 
-    Returns None if the flow is not a water flow.
+    Returns None if the flow is not a genuine water flow (e.g., land-use `water bodies`,
+    hydropower energy `water power`, or solutes/mixtures `in water` / `and water`).
     """
     nl = normalize_ef_name(name)
     cl = normalize_ef_name(category)
     if "water" not in nl:
         return None
-    if any(tok in nl for tok in ("wastewater", "waste water", "reclaimed", "recycled", "greywater", "graywater")):
+    if any(tok in cl for tok in ("land use", "land occupation", "land transformation")):
+        return None
+    if any(tok in nl for tok in _NON_WATER_SUBSTRINGS):
+        return None
+    if not _WATER_FLOW_NAME_RE.match(nl):
+        return None
+    if any(
+        tok in nl
+        for tok in ("wastewater", "waste water", "reclaimed", "recycled", "greywater", "graywater", "grey water", "gray water")
+    ):
         return "reclaimed"
     if any(tok in cl for tok in ("wastewater", "waste water", "reclaimed")):
         return "reclaimed"
-    if any(
-        tok in nl or tok in cl
-        for tok in ("saline", "brackish", "salt water", "water, salt", "sea water", "seawater", "ocean", "marine", "brine", "sole")
-    ) or re.search(r"\b(?:sea|salt)\b", nl):
-        return "saline"
-    if ("resource" in cl and "air" in cl) or "water, in air" in nl or "green water" in nl or "rain water" in nl:
-        return "atmospheric"
     if "water vapour" in nl or "water vapor" in nl or ("emission" in cl and "air" in cl):
         return "air_emission"
+    if ("resource" in cl and "air" in cl) or "water, in air" in nl or "green water" in nl or "rain water" in nl or "rainwater" in nl:
+        return "atmospheric"
+    if (
+        any(
+            tok in nl or tok in cl
+            for tok in ("saline", "brackish", "salt water", "water, salt", "sea water", "seawater", "ocean", "marine", "brine")
+        )
+        or re.search(r"\b(?:sea|salt|sole)\b", nl)
+        or re.search(r"\b(?:sea|salt)\b", cl)
+    ):
+        return "saline"
     return "fresh"

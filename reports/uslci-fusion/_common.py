@@ -55,6 +55,15 @@ def resolve_foundry_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
+def resolve_workspace_root() -> Path:
+    reports_dir = str(Path(__file__).resolve().parents[1])
+    if reports_dir not in sys.path:
+        sys.path.insert(0, reports_dir)
+    from _fusion_lib import env as fusion_env
+
+    return fusion_env.resolve_workspace_root(foundry_root=resolve_foundry_root())
+
+
 def resolve_console_root() -> Path:
     raw = (os.environ.get("LCA_DATA_CONSOLE_ROOT") or "").strip()
     if not raw:

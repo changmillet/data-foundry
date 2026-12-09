@@ -115,10 +115,16 @@ def extract_ef31_gwp_cfs(lcia_rows: list[dict[str, Any]]) -> tuple[dict[str, flo
     return ef31_gwp, flow_methods, method_names
 
 
-def extract_ef31_gwp_cfs_directional(
+def extract_ef31_gwp_cfs_versioned_directional(
     lcia_rows: list[dict[str, Any]],
-) -> tuple[dict[tuple[str, str], float], dict[str, set[str]], dict[str, str]]:
-    """Extract Rust-worker-aligned directional `(flow_id, direction) -> signed CF` for EF 3.1 Climate change."""
+) -> tuple[
+    dict[tuple[str, str, str], float],
+    dict[tuple[str, str], float],
+    dict[str, set[str]],
+    dict[str, str],
+]:
+    """Extract Rust-worker-aligned `(flow_id, flow_version, direction)` and fallback `(flow_id, direction)` CFs."""
+    ef31_gwp_by_ver_dir: dict[tuple[str, str, str], float] = {}
     ef31_gwp_by_dir: dict[tuple[str, str], float] = {}
     flow_methods: dict[str, set[str]] = defaultdict(set)
     method_names: dict[str, str] = {}
@@ -149,6 +155,7 @@ def extract_ef31_gwp_cfs_directional(
             fid = str(ref.get("@refObjectId") or "").lower()
             if not fid:
                 continue
+            fver = str(ref.get("@version") or "").strip()
             flow_methods[fid].add(mid)
             if is_ef31_gwp:
                 try:
@@ -156,8 +163,9 @@ def extract_ef31_gwp_cfs_directional(
                 except ValueError:
                     val = 0.0
                 direction = str(f.get("exchangeDirection") or "Output").strip().lower()
-                # Preserve exact EF 3.1 signed meanValue keyed by (flow_id, exchangeDirection)
-                # matching Rust worker C-01 directional lookup (no double sign flip).
+                # Preserve exact EF 3.1 signed meanValue keyed by (flow_id, flow_version, exchangeDirection)
+                # matching Rust worker C-01 BiosphereFlowAxisKey (no cross-version leak or double sign flip).
+                ef31_gwp_by_ver_dir[(fid, fver, direction)] = val
                 ef31_gwp_by_dir[(fid, direction)] = val
 
     if not ef31_gwp_by_dir:
@@ -168,16 +176,27 @@ def extract_ef31_gwp_cfs_directional(
             if "climate change" in mname.lower() and ("ef" in mname.lower() or "gwp" in mname.lower()):
                 for f in as_list(((lds.get("characterisationFactors") or {}).get("factor"))):
                     if isinstance(f, dict):
-                        fid = str(((f.get("referenceToFlowDataSet") or {}).get("@refObjectId") or "")).lower()
+                        ref = f.get("referenceToFlowDataSet") or {}
+                        fid = str(ref.get("@refObjectId") or "").lower()
+                        fver = str(ref.get("@version") or "").strip()
                         try:
                             val = float(str(f.get("meanValue") or "0"))
                         except ValueError:
                             val = 0.0
                         direction = str(f.get("exchangeDirection") or "Output").strip().lower()
                         if fid:
+                            ef31_gwp_by_ver_dir[(fid, fver, direction)] = val
                             ef31_gwp_by_dir[(fid, direction)] = val
                 if ef31_gwp_by_dir:
                     break
+    return ef31_gwp_by_ver_dir, ef31_gwp_by_dir, flow_methods, method_names
+
+
+def extract_ef31_gwp_cfs_directional(
+    lcia_rows: list[dict[str, Any]],
+) -> tuple[dict[tuple[str, str], float], dict[str, set[str]], dict[str, str]]:
+    """Extract Rust-worker-aligned directional `(flow_id, direction) -> signed CF` for EF 3.1 Climate change."""
+    _by_ver_dir, ef31_gwp_by_dir, flow_methods, method_names = extract_ef31_gwp_cfs_versioned_directional(lcia_rows)
     return ef31_gwp_by_dir, flow_methods, method_names
 
 
@@ -261,6 +280,57 @@ def _resolve_tidas_ref_unit_by_flow(
     return flow_unit
 
 
+def _resolve_olca_canonical_ref_unit_by_process(src_dir: Path) -> dict[str, str]:
+    """Resolve each openLCA source process's canonical flow reference unit (e.g. `MJ`, `kg`).
+
+    `olca_baseline_09_priority.csv` records the process exchange display unit (`MWh`, `sh tn`, `t`) in
+    `ref_unit`, whereas openLCA `data/create/system` evaluates `ol_ipcc` per canonical flow reference unit.
+    """
+    if not src_dir.is_dir():
+        return {}
+    ug_ref: dict[str, str] = {}
+    ug_dir = src_dir / "unit_groups"
+    if ug_dir.is_dir():
+        for p in ug_dir.glob("*.json"):
+            d = json.loads(p.read_text(encoding="utf-8"))
+            ref_u = next((str(u.get("name") or "").strip() for u in (d.get("units") or []) if u.get("isRefUnit")), "")
+            if ref_u:
+                ug_ref[str(d.get("@id") or "").lower()] = ref_u
+
+    fp_unit: dict[str, str] = {}
+    fp_dir = src_dir / "flow_properties"
+    if fp_dir.is_dir():
+        for p in fp_dir.glob("*.json"):
+            d = json.loads(p.read_text(encoding="utf-8"))
+            ug_id = str((d.get("unitGroup") or {}).get("@id") or "").lower()
+            if ug_id in ug_ref:
+                fp_unit[str(d.get("@id") or "").lower()] = ug_ref[ug_id]
+
+    flow_unit: dict[str, str] = {}
+    flows_dir = src_dir / "flows"
+    if flows_dir.is_dir():
+        for p in flows_dir.glob("*.json"):
+            d = json.loads(p.read_text(encoding="utf-8"))
+            fps = d.get("flowProperties") or []
+            rfp = next((x for x in fps if x.get("isRefFlowProperty")), fps[0] if fps else None)
+            if isinstance(rfp, dict):
+                fpid = str((rfp.get("flowProperty") or {}).get("@id") or "").lower()
+                if fpid in fp_unit:
+                    flow_unit[str(d.get("@id") or "").lower()] = fp_unit[fpid]
+
+    proc_ref_unit: dict[str, str] = {}
+    procs_dir = src_dir / "processes"
+    if procs_dir.is_dir():
+        for p in procs_dir.glob("*.json"):
+            d = json.loads(p.read_text(encoding="utf-8"))
+            qex = next((e for e in (d.get("exchanges") or []) if e.get("isQuantitativeReference")), None)
+            if isinstance(qex, dict):
+                fid = str((qex.get("flow") or {}).get("@id") or "").lower()
+                if fid in flow_unit:
+                    proc_ref_unit[str(d.get("@id") or "").lower()] = flow_unit[fid]
+    return proc_ref_unit
+
+
 def evaluate_stage_c_qa_redlines(
     *,
     process_rows: list[dict[str, Any]],
@@ -292,6 +362,7 @@ def evaluate_stage_c_qa_redlines(
         benchmark_records,
         threshold_pct=10.0,
         attributions=attributions,
+        require_nonempty=bool(benchmark_records),
     )
     stale_by_table: dict[str, Any] = {}
     stale_ok = True
@@ -561,7 +632,7 @@ def main() -> None:
     # D3: Elementary Flow Reuse Purity, Support & Cross-Account Duplicates
     # ============================================================
     print("[C1] Running D3 reuse purity & cross-account duplicate audit...", flush=True)
-    ef31_gwp_by_dir, flow_methods, method_names = extract_ef31_gwp_cfs_directional(lcia_rows)
+    ef31_gwp_by_ver_dir, ef31_gwp_by_dir, flow_methods, method_names = extract_ef31_gwp_cfs_versioned_directional(lcia_rows)
     ef31_gwp = {fid: val for (fid, d), val in ef31_gwp_by_dir.items() if d == "output"}
     uslci_flow_by_id = {str(r["id"]).lower(): r for r in flow_rows if r.get("state_code") == 0}
 
@@ -804,8 +875,10 @@ def main() -> None:
                     vals_a.append(share)
                 continue
 
-            # Biosphere / EF 3.1 GWP & CO2 air accumulation (directional CF lookup aligned with Rust worker C-01)
-            cf = ef31_gwp_by_dir.get((fid, ex_dir.lower()))
+            # Biosphere / EF 3.1 GWP & CO2 air accumulation (exact (flow_id, flow_version, direction) lookup aligned with Rust worker C-01)
+            cf = ef31_gwp_by_ver_dir.get((fid, fver, ex_dir.lower()))
+            if cf is None:
+                cf = ef31_gwp_by_ver_dir.get((fid, "", ex_dir.lower()))
             if cf is not None and cf != 0.0:
                 direct_gwp[col_i] += eff * cf
             if fid in co2_air_fids and ex_dir == "Output":
@@ -819,6 +892,7 @@ def main() -> None:
     total_co2_per_unit = lu.solve(direct_co2, trans="T")
 
     # Compare against openLCA 09.0 priority benchmark!
+    olca_canonical_unit_by_pid = _resolve_olca_canonical_ref_unit_by_process(ws / "merged_source_09_elci")
     parity_rows = []
     gwp_ratios_ipcc = []
     gwp_ratios_traci = []
@@ -845,7 +919,7 @@ def main() -> None:
             "process_name": orow.get("process_name", ""),
             "benchmark_value": ol_ipcc,
             "calculated_value": db_gwp,
-            "benchmark_unit": str(orow.get("ref_unit") or "").strip(),
+            "benchmark_unit": olca_canonical_unit_by_pid.get(pid) or str(orow.get("ref_unit") or "").strip(),
             "calculated_unit": qref_unit_by_idx[idx],
         })
 

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from collections import Counter
+import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 _REPORTS_DIR = Path(__file__).resolve().parents[2]
@@ -15,12 +17,14 @@ for _p in (_REPORTS_DIR, _BAFU_DIR, _USLCI_DIR):
         sys.path.insert(0, str(_p))
 
 from _fusion_lib import ef_guards, verify  # noqa: E402
+import _common as uslci_common  # noqa: E402
 import b3_b4_materialize_candidates as uslci_b3  # noqa: E402
 import b4_elementary_flow_resolver as uslci_b4  # noqa: E402
 import b4_verify_candidates_offline as uslci_b4_verify  # noqa: E402
 import b5_patch_18_public_flow_collisions as uslci_b5  # noqa: E402
 import c1_stage_c_audit_and_parity as uslci_c1  # noqa: E402
 import p3_design_and_sim_all as bafu_p3  # noqa: E402
+import p3b_round2_precision_fusion as bafu_p3b  # noqa: E402
 
 
 def _make_tidas_process_doc(
@@ -1314,6 +1318,408 @@ class C12ReleaseQaRedlineTests(unittest.TestCase):
             self.assertEqual(hit["cand"]["cas"], cas, f"Wrong CAS for {rule_key}")
             self.assertEqual(hit["tier_name"], f"T4_tier1_fluoro_cf_gated:{rule_key}")
             self.assertNotEqual(hit["cand"]["cas"], "79-00-5")
+
+
+class C07ToC12FollowUpRegressionTests(unittest.TestCase):
+    """Adversarial regression tests for the 7 follow-up defects tracked in tiangong-lca/foundry#366."""
+
+    def test_methane_resource_from_air_never_mapped_to_biogenic_co2(self) -> None:
+        da174fac = {
+            "id": "da174fac-e567-42d3-99b5-a688913dc88e",
+            "version": "03.01.004",
+            "base_name": "carbon dioxide (biogenic)",
+            "norm_name": "carbon dioxide biogenic",
+            "cas": "124-38-9",
+            "med": "resource",
+            "sub": "air",
+            "dim": "Mass",
+            "orig": "biogenic",
+            "lcia_hits": 2,
+            "cls_str": "Resources / Resources from air",
+            "clean_synonyms": [],
+        }
+        pub_by_id = {da174fac["id"]: da174fac}
+        pub_by_cas_med = {("124-38-9", "resource"): [da174fac]}
+        pub_by_name_med = {("carbon dioxide biogenic", "resource"): [da174fac]}
+        pub_by_med_dim = {("resource", "Mass"): [da174fac]}
+
+        # Real USLCI Methane resource/air flows (8368dead, dd72517b) MUST NOT route to CO2 (biogenic) da174fac!
+        for fid, cat in [
+            ("8368dead-0000-0000-0000-000000000001", "Elementary flows/resource/air"),
+            ("dd72517b-0000-0000-0000-000000000001", "Elementary flows/resource/air/subterranean"),
+        ]:
+            dec, _, _ = uslci_b4.resolve_single_uslci_ef(
+                fid=fid,
+                src_name="Methane",
+                src_cat=cat,
+                src_cas="74-82-8",
+                src_dim="Mass",
+                freq=41,
+                pub_by_id=pub_by_id,
+                pub_by_cas_med=pub_by_cas_med,
+                pub_by_name_med=pub_by_name_med,
+                pub_by_med_dim=pub_by_med_dim,
+            )
+            self.assertIsNone(dec, f"Methane in {cat} must never map to biogenic CO2")
+
+        # Carbon dioxide resource/air STILL maps to da174fac cleanly
+        dec_co2, _, _ = uslci_b4.resolve_single_uslci_ef(
+            fid="58b5cd90-0000-0000-0000-000000000001",
+            src_name="Carbon dioxide",
+            src_cat="Elementary flows/resource/air",
+            src_cas="124-38-9",
+            src_dim="Mass",
+            freq=69,
+            pub_by_id=pub_by_id,
+            pub_by_cas_med=pub_by_cas_med,
+            pub_by_name_med=pub_by_name_med,
+            pub_by_med_dim=pub_by_med_dim,
+        )
+        self.assertIsNotNone(dec_co2)
+        self.assertEqual(dec_co2["canonical_id"], da174fac["id"])
+
+    def test_post_c06_pla_co2_uptake_and_post_c03_avoided_product_no_double_negation(self) -> None:
+        # 1) Build raw TIDAS doc mimicking post-C-06 & post-C-03 tidas-toolkit output with common:other.tidasimport:sourceTrace
+        pla_ex_post_c06 = _make_exchange("94", "b6f010fb-0000-0000-0000-000000000001", "Output", "-1.833", short_desc="Carbon dioxide")
+        pla_ex_post_c06["minimumAmount"] = "-2.0"
+        pla_ex_post_c06["maximumAmount"] = "-1.5"
+        pla_ex_post_c06["common:other"] = {
+            "tidasimport:sourceTrace": {
+                "payload": {
+                    "exchangeMetadata": {
+                        "elementaryDirectionNormalization": {
+                            "sourceDirection": "Input",
+                            "canonicalDirection": "Output",
+                            "elementaryRootCategoryId": "1",
+                            "amountNegated": True,
+                        },
+                        "sourceIsInput": True,
+                        "sourceAmount": "1.833",
+                    }
+                }
+            }
+        }
+        avoided_neg_src_post_c03 = _make_exchange("10", "55555555-0000-0000-0000-000000000010", "Input", "247.452", short_desc="Steel from combustion to recycling")
+        avoided_neg_src_post_c03["common:other"] = {
+            "tidasimport:sourceTrace": {
+                "payload": {
+                    "exchangeMetadata": {
+                        "isAvoidedProduct": True,
+                        "avoidedProductApplied": True,
+                        "sourceIsInput": True,
+                        "sourceAmount": "-247.452",
+                        "avoidedProductNormalization": {
+                            "sourceDirection": "Input",
+                            "canonicalDirection": "Input",
+                            "flowType": "Product flow",
+                            "amountNegated": True,
+                        },
+                    }
+                }
+            }
+        }
+        raw_doc = _make_tidas_process_doc("e281027f", qref_iid="1", exchanges=[pla_ex_post_c06, avoided_neg_src_post_c03])
+        flags = uslci_b3.extract_exchange_trace_flags(raw_doc)
+        self.assertTrue(flags["94"]["elementary_direction_normalized"])
+        self.assertTrue(flags["10"]["avoided_product_applied"])
+        self.assertTrue(flags["10"]["is_avoided_product"])
+
+        # Post-C-06 PLA Output -1.833 MUST reroute to da174fac@03.01.004 Input +1.833 (and un-negate min/max!)
+        stats: Counter[str] = Counter()
+        rewired = uslci_b3.apply_elementary_exchange_rewire(
+            pla_ex_post_c06,
+            orig_fid="b6f010fb-0000-0000-0000-000000000001",
+            src_flow={"name": "Carbon dioxide", "category": "Elementary flows/emission/air"},
+            ef_dec={"canonical_id": "08a91e70-3ddc-11dd-923d-0050c2490048", "canonical_version": "03.00.004", "canonical_name": "carbon dioxide (fossil)"},
+            pub_ef_desc={},
+            rewire_stats=stats,
+            sex={"isInput": True, "amount": 1.833},
+            elem_dir_normalized=flags["94"]["elementary_direction_normalized"],
+        )
+        self.assertTrue(rewired)
+        self.assertEqual(pla_ex_post_c06["referenceToFlowDataSet"]["@refObjectId"], "da174fac-e567-42d3-99b5-a688913dc88e")
+        self.assertEqual(pla_ex_post_c06["exchangeDirection"], "Input")
+        self.assertAlmostEqual(float(pla_ex_post_c06["meanAmount"]), 1.833, places=6)
+        self.assertAlmostEqual(float(pla_ex_post_c06["minimumAmount"]), 1.5, places=6)
+        self.assertAlmostEqual(float(pla_ex_post_c06["maximumAmount"]), 2.0, places=6)
+
+        # Genuine negative fossil CO2 Output (NOT normalized from Input) MUST remain Output -1.5 on fossil CO2
+        ccs_ex = _make_exchange("95", "b6f010fb-0000-0000-0000-000000000001", "Output", "-1.5", short_desc="Carbon dioxide")
+        uslci_b3.apply_elementary_exchange_rewire(
+            ccs_ex,
+            orig_fid="b6f010fb-0000-0000-0000-000000000001",
+            src_flow={"name": "Carbon dioxide", "category": "Elementary flows/emission/air"},
+            ef_dec={"canonical_id": "08a91e70-3ddc-11dd-923d-0050c2490048", "canonical_version": "03.00.004", "canonical_name": "carbon dioxide (fossil)"},
+            pub_ef_desc={},
+            rewire_stats=stats,
+            sex={"isInput": False, "amount": -1.5},
+            elem_dir_normalized=False,
+        )
+        self.assertEqual(ccs_ex["referenceToFlowDataSet"]["@refObjectId"], "08a91e70-3ddc-11dd-923d-0050c2490048")
+        self.assertEqual(ccs_ex["exchangeDirection"], "Output")
+        self.assertAlmostEqual(float(ccs_ex["meanAmount"]), -1.5, places=6)
+
+        # Post-C-03 28277fb5 iid=10 (Input +247.452) MUST NOT be double-negated back to -247.452!
+        is_av = uslci_b3.normalize_or_preserve_avoided_product_exchange(
+            avoided_neg_src_post_c03,
+            sex={"isAvoidedProduct": True, "amount": -0.27277},
+            flow_type="PRODUCT_FLOW",
+            rewire_stats=stats,
+            avoided_applied=flags["10"]["avoided_product_applied"],
+            is_avoided_meta=flags["10"]["is_avoided_product"],
+        )
+        self.assertTrue(is_av)
+        self.assertEqual(avoided_neg_src_post_c03["exchangeDirection"], "Input")
+        self.assertAlmostEqual(float(avoided_neg_src_post_c03["meanAmount"]), 247.452, places=6)
+
+        # Pre-C-03 legacy 28277fb5 iid=10 (Input -247.452, avoided_applied=False) MUST negate to +247.452!
+        legacy_neg_avoided = _make_exchange("10", "55555555-0000-0000-0000-000000000010", "Input", "-247.452")
+        uslci_b3.normalize_or_preserve_avoided_product_exchange(
+            legacy_neg_avoided,
+            sex={"isAvoidedProduct": True, "amount": -0.27277},
+            flow_type="PRODUCT_FLOW",
+            rewire_stats=stats,
+            avoided_applied=False,
+        )
+        self.assertAlmostEqual(float(legacy_neg_avoided["meanAmount"]), 247.452, places=6)
+
+        # C-07 co-product builder must also respect trace-flag isAvoidedProduct even with sparse/non-ordinal IIDs
+        coprod_flow = "77777777-0000-0000-0000-000000000001"
+        av_ex = _make_exchange("99", coprod_flow, "Output", "10.0")
+        av_ex["common:other"] = {
+            "tidasimport:sourceTrace": {"payload": {"exchangeMetadata": {"isAvoidedProduct": True}}}
+        }
+        real_ex = _make_exchange("100", coprod_flow, "Output", "2.0")
+        parent = _make_tidas_process_doc("p-sparse", qref_iid="1", exchanges=[_make_exchange("1", "88888888-0000-0000-0000-000000000001", "Output", "1.0"), av_ex, real_ex])
+        cp_doc = uslci_b3.build_coproduct_tidas_process(
+            parent,
+            coprod_proc_id="cp-sparse",
+            coprod_flow_id=coprod_flow,
+            coprod_flow_name="Co-prod",
+            parent_src={"@id": "p-sparse", "name": "Sparse parent", "exchanges": []},
+            coprod_flow_type="PRODUCT_FLOW",
+        )
+        self.assertEqual(cp_doc["processDataSet"]["processInformation"]["quantitativeReference"]["referenceToReferenceFlow"], "100")
+
+    def test_uslci_common_resolve_workspace_root_and_c1_canonical_ref_unit_and_versioned_cf(self) -> None:
+        ws_root = uslci_common.resolve_workspace_root()
+        self.assertIsInstance(ws_root, Path)
+        self.assertTrue(ws_root.is_dir())
+
+        # Canonical openLCA ref unit resolves MWh display exchange to MJ reference unit (eliminating 32 false positives!)
+        with tempfile.TemporaryDirectory() as tmp:
+            src_dir = Path(tmp)
+            for sub in ("unit_groups", "flow_properties", "flows", "processes"):
+                (src_dir / sub).mkdir()
+            (src_dir / "unit_groups/ug1.json").write_text(
+                json.dumps({"@id": "ug-energy", "units": [{"name": "MJ", "isRefUnit": True}, {"name": "MWh", "isRefUnit": False}]}),
+                encoding="utf-8",
+            )
+            (src_dir / "flow_properties/fp1.json").write_text(
+                json.dumps({"@id": "fp-energy", "unitGroup": {"@id": "ug-energy"}}),
+                encoding="utf-8",
+            )
+            (src_dir / "flows/f1.json").write_text(
+                json.dumps({"@id": "fl-elec", "flowProperties": [{"isRefFlowProperty": True, "flowProperty": {"@id": "fp-energy"}}]}),
+                encoding="utf-8",
+            )
+            (src_dir / "processes/p1.json").write_text(
+                json.dumps({"@id": "proc-elec", "exchanges": [{"isQuantitativeReference": True, "flow": {"@id": "fl-elec"}, "unit": {"name": "MWh"}}]}),
+                encoding="utf-8",
+            )
+            resolved = uslci_c1._resolve_olca_canonical_ref_unit_by_process(src_dir)
+            self.assertEqual(resolved.get("proc-elec"), "MJ")
+            qa = verify.audit_zero_benchmark_and_unit_mismatch(
+                [
+                    {
+                        "process_id": "proc-elec",
+                        "benchmark_value": 0.273,
+                        "calculated_value": 0.273,
+                        "benchmark_unit": resolved["proc-elec"],
+                        "calculated_unit": "MJ",
+                    }
+                ]
+            )
+            self.assertEqual(qa["status"], "PASS")
+            self.assertEqual(qa["same_value_unit_mismatch_count"], 0)
+
+        # Versioned directional CF lookup does not leak @03.00.004 CFs onto retired @03.00.000
+        lcia_rows = [
+            {
+                "id": "6209b35f-9447-40b5-b68c-a1099e3674a0",
+                "json_ordered": {
+                    "LCIAMethodDataSet": {
+                        "LCIAMethodInformation": {"dataSetInformation": {"common:name": [{"@xml:lang": "en", "#text": "Climate change"}]}},
+                        "characterisationFactors": {
+                            "factor": [
+                                {
+                                    "referenceToFlowDataSet": {"@refObjectId": "aaaa0000-0000-0000-0000-000000000001", "@version": "03.00.004"},
+                                    "exchangeDirection": "Output",
+                                    "meanValue": "1.0",
+                                }
+                            ]
+                        },
+                    }
+                },
+            }
+        ]
+        by_ver_dir, _, _, _ = uslci_c1.extract_ef31_gwp_cfs_versioned_directional(lcia_rows)
+        self.assertEqual(by_ver_dir.get(("aaaa0000-0000-0000-0000-000000000001", "03.00.004", "output")), 1.0)
+        self.assertIsNone(by_ver_dir.get(("aaaa0000-0000-0000-0000-000000000001", "03.00.000", "output")))
+
+    def test_p3b_round2_enforces_p3_risk_family_and_legacy_elcd_and_ef16_blocks(self) -> None:
+        unchar_uranium_alpha = {
+            "id": "11111111-0000-0000-0000-000000000099",
+            "version": "03.00.004",
+            "en": "uranium alpha",
+            "cas": "",
+            "comp": "emissions / emissions to air / emissions to air, unspecified",
+            "medium": "air",
+            "ref_unit": "kBq",
+            "is_nonreg_default": False,
+            "is_ef31_char": False,
+            "is_platform_char": False,
+        }
+        blocked_soil_dup = {
+            "id": "7bd57a67-e05a-426a-9b97-16638d41fad9",
+            "version": "01.00.004",
+            "en": "silicon",
+            "cas": "7440-21-3",
+            "comp": "emissions / emissions to soil / emissions to non-agricultural soil",
+            "medium": "soil",
+            "ref_unit": "kg",
+            "is_nonreg_default": False,
+            "is_ef31_char": False,
+            "is_platform_char": False,
+        }
+        self.assertIsNone(
+            bafu_p3b.pick_round2_public_ef(
+                [unchar_uranium_alpha],
+                "air",
+                ["emissions / emissions to air"],
+                "kBq",
+                "uranium alpha",
+                "Output",
+                src_name="Uranium alpha",
+                src_cas="",
+                src_comp="emissions to air / unspecified",
+            )
+        )
+        self.assertIsNone(
+            bafu_p3b.pick_round2_public_ef(
+                [blocked_soil_dup],
+                "soil",
+                ["emissions / emissions to soil"],
+                "kg",
+                "silicon",
+                "Output",
+                src_name="Silicon",
+                src_cas="7440-21-3",
+                src_comp="soil / industrial",
+            )
+        )
+
+    def test_water_quality_tightening_air_emission_restoration_and_complete_ef12_ef13_ef16_and_cas(self) -> None:
+        # Non-water flows must return None (zero false positives)
+        for nm, cat in [
+            ("Iodine, 0.03% in water", "Resources / Resources from water"),
+            ("water bodies", "Land use / Land occupation"),
+            ("inland water bodies", "Land use / Land occupation"),
+            ("non used primary energy from water power", "Elementary flows/emission/non-FEDEFL/water"),
+            ("reaction mass of potassium didodecylphosphate and dipotassium dodecylphosphate and water", "Emissions / Emissions to water"),
+            ("raffinates (petroleum), catalytic reformer ethylene glycol-water countercurrent exts.", "Emissions / Emissions to water"),
+        ]:
+            self.assertIsNone(ef_guards.classify_water_quality(nm, cat), f"False positive water quality for {nm!r}")
+
+        self.assertEqual(ef_guards.classify_water_quality("water vapour", "Emissions / Emissions to air"), "air_emission")
+        self.assertEqual(ef_guards.classify_water_quality("Water, fresh", "Elementary flows/emission/air/troposphere/low"), "air_emission")
+        self.assertEqual(ef_guards.classify_water_quality("Water, salt, sole", "Resources / Resources from water"), "saline")
+
+        # USLCI Water, fresh [emission/air] (Mass) restored via Tier 3b -> 0342f5e5 (Volume, 0.001 m3/kg)
+        pub_air_water = {
+            "id": "0342f5e5-b53e-4cec-9e67-fb197f24fff0",
+            "version": "01.00.004",
+            "base_name": "Water",
+            "norm_name": "water",
+            "cas": "7732-18-5",
+            "med": "air",
+            "sub": "unspecified",
+            "dim": "Volume",
+            "orig": "unqualified",
+            "lcia_hits": 1,
+            "cls_str": "Emissions / Emissions to air / Emissions to air, unspecified",
+            "clean_synonyms": [],
+        }
+        dec_air_em, _, _ = uslci_b4.resolve_single_uslci_ef(
+            fid="871bc071-0000-0000-0000-000000000001",
+            src_name="Water, fresh",
+            src_cat="Elementary flows/emission/air",
+            src_cas="7732-18-5",
+            src_dim="Mass",
+            freq=15,
+            pub_by_id={pub_air_water["id"]: pub_air_water},
+            pub_by_cas_med={("7732-18-5", "air"): [pub_air_water]},
+            pub_by_name_med={("water", "air"): [pub_air_water]},
+            pub_by_med_dim={("air", "Volume"): [pub_air_water]},
+        )
+        self.assertIsNotNone(dec_air_em)
+        self.assertEqual(dec_air_em["canonical_id"], pub_air_water["id"])
+        self.assertAlmostEqual(dec_air_em["unit_multiplier"], 0.001, places=9)
+
+        # Complete EF-12 (10/10), EF-13 (10/10), and EF-16 coverage
+        self.assertEqual(len(ef_guards.EF12_SPLIT_TOX_CAS), 10)
+        self.assertEqual(len(ef_guards.EF13_AMBIGUOUS_BASE_NAMES), 10)
+        for cas in ("114772-54-2", "140921-24-0", "4245-76-5", "89182-60-5"):
+            self.assertEqual(ef_guards.classify_ef31_risk_family("test", cas), "EF-12")
+        for nm in ("1-pentene", "tridemorph", "calcium dihydrogen phosphate", "carbon"):
+            self.assertEqual(ef_guards.classify_ef31_risk_family(nm, ""), "EF-13")
+        for nm in ("Silicon", "Phosphorus", "Oils, unspecified"):
+            self.assertEqual(
+                ef_guards.classify_ef31_risk_family(nm, "", compartment="Emissions / Emissions to soil / Emissions to non-agricultural soil"),
+                "EF-16",
+            )
+            self.assertIsNone(ef_guards.classify_ef31_risk_family(nm, "", compartment="Emissions / Emissions to water"))
+
+        # CAS hygiene: malformed CAS rejected; leading zeros stripped
+        self.assertEqual(bafu_p3.norm_cas("2025884"), "")
+        self.assertEqual(uslci_b4.clean_cas("000124-38-9"), "124-38-9")
+
+    def test_c12_cross_dim_unit_mismatch_require_nonempty_and_bafu_stale_st100(self) -> None:
+        # Cross-dimension unit mismatch disguised with ~1.0 ratio (kg vs m3) caught cleanly
+        cross_dim = verify.audit_zero_benchmark_and_unit_mismatch(
+            [
+                {
+                    "process_id": "cccc0000-0000-0000-0000-000000000001",
+                    "process_name": "Cross-dim trap",
+                    "benchmark_value": 12.0,
+                    "calculated_value": 12.1,
+                    "benchmark_unit": "kg",
+                    "calculated_unit": "m3",
+                }
+            ]
+        )
+        self.assertEqual(cross_dim["status"], "FAIL")
+        self.assertEqual(cross_dim["same_value_unit_mismatch_count"], 1)
+        self.assertIsNone(cross_dim["sample_same_value_unit_mismatches"][0]["expected_unit_scale_factor"])
+
+        # require_nonempty fail-closed gates
+        self.assertEqual(verify.evaluate_benchmark_deviation_gate([], require_nonempty=True)["status"], "FAIL")
+        self.assertEqual(verify.audit_dual_direction_elementary_flows([], require_nonempty=True)["status"], "FAIL")
+
+        # BAFU stale_multiversion_st100 redline helper
+        bafu_stale = bafu_p3.evaluate_bafu_stale_multiversion_st100(
+            pub_ef_st100_rows=[
+                {"id": "f1", "version": "03.00.000", "state_code": 100},
+                {"id": "f1", "version": "03.00.004", "state_code": 100},
+            ],
+            pub_proc_st100_rows=[
+                {"id": "p1", "version": "01.00.000", "state_code": 100},
+            ],
+        )
+        self.assertEqual(bafu_stale["status"], "FAIL")
+        self.assertEqual(bafu_stale["tables"]["flows"]["multiversion_id_count"], 1)
+        self.assertEqual(bafu_stale["tables"]["processes"]["status"], "PASS")
+        self.assertIn("FROM public.flows", bafu_stale["tables"]["flows"]["readonly_check_sql"])
 
 
 if __name__ == "__main__":
