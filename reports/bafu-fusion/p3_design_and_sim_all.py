@@ -309,9 +309,11 @@ EXACT_NAME_ALIASES: dict[str, list[str]] = {
     "methane, chlorodifluoro-, hcfc-22": ["hcfc-22", "chlorodifluoromethane"],
     "methane, dichlorodifluoro-, cfc-12": ["cfc-12", "dichlorodifluoromethane"],
     "methane, trichlorofluoro-, cfc-11": ["cfc-11", "trichlorofluoromethane"],
-    "methane, bromotrifluoro-, halon 1301": ["halon 1301", "bromotrifluoromethane"],
-    "methane, bromochlorodifluoro-, halon 1211": ["halon 1211", "bromochlorodifluoromethane"],
-    "methane, tetrachloro-, cfc-10": ["tetrachloromethane", "carbon tetrachloride"],
+    "methane, bromotrifluoro-, halon 1301": ["halon-1301", "halon 1301", "bromotrifluoromethane"],
+    "methane, bromochlorodifluoro-, halon 1211": ["halon-1211", "halon 1211", "bromochlorodifluoromethane"],
+    "methane, tetrachloro-, cfc-10": ["cfc-10", "tetrachloromethane", "carbon tetrachloride"],
+    "butane": ["n-butane", "butane"],
+    "ethene": ["ethylene", "ethene"],
     "methane, monochloro-, r-40": ["chloromethane"],
     "methane, dichloro-, hcc-30": ["dichloromethane", "methylene chloride"],
     "methane, trifluoro-, hfc-23": ["hfc-23", "trifluoromethane"],
@@ -480,6 +482,24 @@ FLUORINATED_GAS_CF_GATED_RULES: dict[str, dict[str, Any]] = {
         "blocked_cas": frozenset(),
         "blocked_uuids": frozenset(),
     },
+    "halon-1301": {
+        "canonical_names": ("halon-1301", "bromotrifluoromethane"),
+        "canonical_cas": "75-63-8",
+        "blocked_cas": frozenset(),
+        "blocked_uuids": frozenset(),
+    },
+    "halon-1211": {
+        "canonical_names": ("halon-1211", "bromochlorodifluoromethane"),
+        "canonical_cas": "353-59-3",
+        "blocked_cas": frozenset(),
+        "blocked_uuids": frozenset(),
+    },
+    "cfc-10": {
+        "canonical_names": ("cfc-10", "tetrachloromethane", "carbon tetrachloride"),
+        "canonical_cas": "56-23-5",
+        "blocked_cas": frozenset(),
+        "blocked_uuids": frozenset(),
+    },
     "pfc-51-14": {
         "canonical_names": ("pfc-51-14",),
         "canonical_cas": "",
@@ -487,6 +507,84 @@ FLUORINATED_GAS_CF_GATED_RULES: dict[str, dict[str, Any]] = {
         "blocked_uuids": frozenset(),
     },
 }
+
+# Audited scientifically exact EcoSpold1 -> EF 3.1 empty-CAS chemical synonym pairs for BAFU.
+# Excludes all EF-02/EF-07/EF-14 dirty cross-substance pairs and ambiguous unspecified isomers
+# (e.g., `Butane -> hydrocarbons, c3-4`, `Anhydrite -> gypsum`, `Benzene, dichloro- -> 1,2-dichlorobenzene`,
+# `Kerosene -> distillates (petroleum), hydrotreated light`, `Carbon -> methane`, `Benzene, 1,2-dichloro- -> dichlorobenzene`).
+REVIEWED_BAFU_EMPTY_CAS_SYNONYM_PAIRS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("1,4-butanediol", "butylene glycol"),
+        ("1-butanol", "butanol"),
+        ("1-methyl-2-pyrrolidinone", "1-methyl-2-pyrrolidone"),
+        ("1-pentanol", "pentan-1-ol"),
+        ("1-propanol", "n-propanol"),
+        ("2-butene, 2-methyl-", "2-methyl-2-butene"),
+        ("2-methyl-1-propanol", "isobutanol"),
+        ("2-propanol", "isopropanol"),
+        ("3-methyl-1-butanol", "3-methylbutan-1-ol"),
+        ("4,4'-biphenol", "biphenyl-4,4'-diol"),
+        ("4-methyl-2-pentanol", "4-methylpentan-2-ol"),
+        ("4-methyl-2-pentanone", "methyl isobutyl ketone"),
+        ("acetylene, dichloro-", "dichloroacetylene"),
+        ("acrylonitrile", "acryolonitrile"),
+        ("alachlor", "lasso"),
+        ("barite", "barium sulfate"),
+        ("barite", "barium sulphate"),
+        ("benzene, 1,2,4-trimethyl-", "1,2,4-trimethylbenzene"),
+        ("benzene, 1,2-dichloro-", "1,2-dichlorobenzene"),
+        ("benzene, chloro-", "chlorobenzene"),
+        ("benzene, ethyl-", "ethyl benzene"),
+        ("benzene, hexachloro-", "hexachlorobenzene"),
+        ("benzene, pentachloro-", "pentachlorobenzene"),
+        ("benzene, pentachloronitro-", "pentachloronitrobenzene"),
+        ("benzo(a)anthracene", "benzo[a]anthracene"),
+        ("benzo(a)pyrene", "benzo[a]pyrene"),
+        ("benzo(k)fluoranthene", "benzo[k]fluoranthene"),
+        ("butane", "n-butane"),
+        ("butyl acetate", "n-butyl-acetate"),
+        ("butyrolactone", "γ-butyrolactone"),
+        ("calcite", "calcium carbonate"),
+        ("cerium", "cerium(3+)"),
+        ("chloramine", "chloramide"),
+        ("chlorosulfonic acid", "chlorosulphuric acid"),
+        ("chrysotile", "asbestos (white)"),
+        ("dibenz(a,h)anthracene", "dibenz[a,h]anthracene"),
+        ("diisobutyl ketone", "2,6-dimethylheptan-4-one"),
+        ("dimethyl ether", "methyl ether"),
+        ("ethane, 1,1,2,2-tetrachloro-", "1,1,2,2-tetrachloroethane"),
+        ("ethane, 1,2-dibromo-", "1,2-dibromoethane"),
+        ("ethane, 1,2-dichloro-", "1,2-dichloroethane"),
+        ("ethane, chloro-", "chloroethane"),
+        ("ethanol, 2-ethoxy-", "2-ethoxyethanol"),
+        ("ethene", "ethylene"),
+        ("ethene, 1,1-dichloro-", "1,1-dichloroethylene"),
+        ("ethene, 1,2-dichloro-", "1,2-dichloroethylene"),
+        ("ethene, chloro-", "vinyl chloride"),
+        ("ethene, tetrachloro-", "tetrachloroethene"),
+        ("ethene, trichloro-", "trichloroethene"),
+        ("ethylamine", "ethyl amine"),
+        ("ethylene diamine", "ethylenediamine"),
+        ("ethyne", "acetylene"),
+        ("hydrogen cyanide", "hydrocyanic acid"),
+        ("isobutene", "2-methyl-1-propene"),
+        ("methyl acrylate", "methacrylate"),
+        ("methyl acrylate", "methyl acrylate"),
+        ("n-octane", "octane"),
+        ("nitrogen", "dinitrogen"),
+        ("p-cyanophenol", "4-hydroxybenzonitrile"),
+        ("petrol", "gasoline"),
+        ("phenol, 2,4-dichloro-", "2,4-dichlorophenol"),
+        ("phenol, 2-chloro-", "2-chlorophenol"),
+        ("phenol, 4-chloro-", "4-chlorophenol"),
+        ("phenol, pentachloro-", "pentachlorophenol"),
+        ("propane, 1,2-dichloro-", "1,2-dichloropropane"),
+        ("silicon tetrafluoride", "silicium tetrafluoride"),
+        ("t-butyl methyl ether", "tert-butyl methyl ether"),
+        ("t-butylamine", "tert-butylamine"),
+        ("tributylstannane", "tributyltin"),
+    }
+)
 
 # Legacy retired ELCD flows that must NEVER be selected in BAFU T4 matching.
 BLOCKED_LEGACY_ELCD_UUIDS: frozenset[str] = frozenset(
@@ -516,7 +614,7 @@ BLOCKED_EF05_N2_WRONG_CAS_UUIDS: frozenset[str] = frozenset(
 )
 
 _FLUORO_SHORT_SUFFIX_RE = re.compile(
-    r"(?:,\s*|\b)(hfc-152a|hcfc-140|nf3|hfc-143|hcfc-124|cfc-113|cfc-114|hfc-245fa|pfc-318|fc-318|pfc-218|pfc-31-10|pfc-41-12|pfc-51-14)$",
+    r"(?:,\s*|\b)(hfc-152a|hcfc-140|nf3|hfc-143|hcfc-124|cfc-113|cfc-114|cfc-10|hfc-245fa|halon[\s-]1301|halon[\s-]1211|pfc-318|fc-318|pfc-218|pfc-31-10|pfc-41-12|pfc-51-14)$",
     re.IGNORECASE,
 )
 
@@ -527,6 +625,12 @@ def detect_fluorinated_gas_rule_key(bafu_name: str, cas: str = "") -> str | None
     nc = norm_cas(cas)
     if nl in ("nitrogen trifluoride", "nitrogen fluoride") or nc == "7783-54-2":
         return "nf3"
+    if nc == "75-63-8" or "bromotrifluoro" in nl:
+        return "halon-1301"
+    if nc == "353-59-3" or "bromochlorodifluoro" in nl:
+        return "halon-1211"
+    if nc == "56-23-5" or "methane, tetrachloro" in nl:
+        return "cfc-10"
     if nc == "115-25-3" or "octafluorocyclobutane" in nl or "butane, perfluorocyclo" in nl:
         return "pfc-318"
     if nc == "76-19-7" or "perfluoropropane" in nl:
@@ -539,7 +643,7 @@ def detect_fluorinated_gas_rule_key(bafu_name: str, cas: str = "") -> str | None
         return "pfc-51-14"
     m = _FLUORO_SHORT_SUFFIX_RE.search(nl)
     if m:
-        key = m.group(1).lower()
+        key = re.sub(r"\s+", "-", m.group(1).lower())
         return "pfc-318" if key == "fc-318" else key
     return None
 
@@ -1090,6 +1194,7 @@ def match_bafu_elementary_flow(
                         str(cand.get("en") or ""),
                         str(cand.get("cas") or ""),
                         allow_unreviewed_empty_cas=False,
+                        reviewed_empty_cas_pairs=REVIEWED_BAFU_EMPTY_CAS_SYNONYM_PAIRS,
                     ):
                         continue
                     scored = score_bafu_public_candidate(

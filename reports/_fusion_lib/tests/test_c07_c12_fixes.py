@@ -1721,6 +1721,180 @@ class C07ToC12FollowUpRegressionTests(unittest.TestCase):
         self.assertEqual(bafu_stale["tables"]["processes"]["status"], "PASS")
         self.assertIn("FROM public.flows", bafu_stale["tables"]["flows"]["readonly_check_sql"])
 
+    def test_origin_sensitive_methane_and_water_do_not_drop_halons_butane_or_ethene(self) -> None:
+        # Unsubstituted methane & true water flows remain origin-sensitive
+        for nm in (
+            "Methane",
+            "Methane, fossil",
+            "Methane, biogenic",
+            "Methane, land transformation",
+            "methane (fossil)",
+            "methane (biogenic)",
+            "methane (land use change)",
+            "Carbon dioxide",
+            "Carbon monoxide, fossil",
+            "Carbon",
+            "Carbon black",
+            "Water",
+            "Water, river",
+            "Water, salt, ocean",
+            "Gas, natural",
+        ):
+            self.assertTrue(ef_guards.is_origin_sensitive_flow(nm), f"Expected origin-sensitive: {nm!r}")
+
+        # Halogenated/substituted methanes and non-water flows MUST NOT be flagged as origin-sensitive
+        for nm in (
+            "Methane, bromotrifluoro-, Halon 1301",
+            "Methane, bromochlorodifluoro-, Halon 1211",
+            "Methane, tetrachloro-, CFC-10",
+            "Methane, chlorodifluoro-, HCFC-22",
+            "Methane, dichloro-, HCC-30",
+            "Monosodium acid methanearsonate",
+            "Nitromethane",
+            "NMVOC, non-methane volatile organic compounds",
+            "Occupation, water bodies, artificial",
+            "Transformation, to water bodies, artificial",
+            "Iodine, 0.03% in water",
+        ):
+            self.assertFalse(ef_guards.is_origin_sensitive_flow(nm), f"False origin-sensitive flag: {nm!r}")
+
+        # Halon-1301, Halon-1211, CFC-10 (both CAS and empty-CAS), Butane -> n-butane (NOT hydrocarbons, c3-4),
+        # and Ethene -> ethylene match characterized EF 3.1 flows cleanly.
+        air_comp = "emissions / emissions to air / emissions to urban air close to ground"
+        halon1301 = {
+            "id": "fe0acd60-3ddc-11dd-98a0-0050c2490048",
+            "version": "03.00.004",
+            "en": "Halon-1301",
+            "cas": "75-63-8",
+            "comp": air_comp,
+            "fp_id": bafu_p3.FP_MASS,
+            "ref_unit": "kg",
+            "is_nonreg_default": True,
+            "is_ef31_char": True,
+            "is_platform_char": True,
+        }
+        halon1211 = {
+            "id": "fe0acd60-3ddc-11dd-98a1-0050c2490048",
+            "version": "03.00.004",
+            "en": "Halon-1211",
+            "cas": "353-59-3",
+            "comp": air_comp,
+            "fp_id": bafu_p3.FP_MASS,
+            "ref_unit": "kg",
+            "is_nonreg_default": True,
+            "is_ef31_char": True,
+            "is_platform_char": True,
+        }
+        cfc10 = {
+            "id": "fe0acd60-3ddc-11dd-98a2-0050c2490048",
+            "version": "03.00.004",
+            "en": "CFC-10",
+            "cas": "56-23-5",
+            "comp": air_comp,
+            "fp_id": bafu_p3.FP_MASS,
+            "ref_unit": "kg",
+            "is_nonreg_default": True,
+            "is_ef31_char": True,
+            "is_platform_char": True,
+        }
+        n_butane = {
+            "id": "4d9a8790-3ddd-11dd-9001-0050c2490048",
+            "version": "03.00.004",
+            "en": "n-butane",
+            "cas": "106-97-8",
+            "comp": air_comp,
+            "fp_id": bafu_p3.FP_MASS,
+            "ref_unit": "kg",
+            "is_nonreg_default": True,
+            "is_ef31_char": True,
+            "is_platform_char": True,
+        }
+        dirty_c34 = {
+            "id": "24587a26-0000-0000-0000-000000000001",
+            "version": "01.00.004",
+            "en": "hydrocarbons, c3-4",
+            "cas": "68476-40-4",
+            "comp": air_comp,
+            "fp_id": bafu_p3.FP_MASS,
+            "ref_unit": "kg",
+            "is_nonreg_default": True,
+            "is_ef31_char": True,
+            "is_platform_char": True,
+        }
+        ethylene = {
+            "id": "08a91e70-3ddc-11dd-9002-0050c2490048",
+            "version": "03.00.004",
+            "en": "ethylene",
+            "cas": "74-85-1",
+            "comp": air_comp,
+            "fp_id": bafu_p3.FP_MASS,
+            "ref_unit": "kg",
+            "is_nonreg_default": True,
+            "is_ef31_char": True,
+            "is_platform_char": True,
+        }
+        pub_by_name_comp = {
+            ("halon-1301", air_comp): [halon1301],
+            ("halon-1211", air_comp): [halon1211],
+            ("cfc-10", air_comp): [cfc10],
+            ("n-butane", air_comp): [n_butane],
+            ("hydrocarbons, c3-4", air_comp): [dirty_c34],
+            ("ethylene", air_comp): [ethylene],
+        }
+        pub_by_cas_comp = {
+            ("75-63-8", air_comp): [halon1301],
+            ("353-59-3", air_comp): [halon1211],
+            ("56-23-5", air_comp): [cfc10],
+            ("106-97-8", air_comp): [n_butane],
+            ("74-85-1", air_comp): [ethylene],
+        }
+        pub_by_syn_comp = {
+            ("butane", air_comp): [dirty_c34],
+            ("ethene", air_comp): [ethylene],
+        }
+        char_pairs = {(c["id"], "OUTPUT") for c in (halon1301, halon1211, cfc10, n_butane, dirty_c34, ethylene)}
+
+        for src_name, src_cas, expected_id in [
+            ("Methane, bromotrifluoro-, Halon 1301", "75-63-8", halon1301["id"]),
+            ("Methane, bromotrifluoro-, Halon 1301", "", halon1301["id"]),
+            ("Methane, bromochlorodifluoro-, Halon 1211", "353-59-3", halon1211["id"]),
+            ("Methane, bromochlorodifluoro-, Halon 1211", "", halon1211["id"]),
+            ("Methane, tetrachloro-, CFC-10", "", cfc10["id"]),
+            ("Butane", "", n_butane["id"]),
+            ("Ethene", "", ethylene["id"]),
+        ]:
+            hit = bafu_p3.match_bafu_elementary_flow(
+                bafu_en=src_name,
+                bafu_fp=bafu_p3.FP_MASS,
+                cas=src_cas,
+                src_dir="output",
+                src_cat="emissions to air",
+                src_sub="high. pop.",
+                src_unit="kg",
+                pub_by_name_comp=pub_by_name_comp,
+                pub_by_cas_comp=pub_by_cas_comp,
+                pub_by_syn_comp=pub_by_syn_comp,
+                char_platform_pairs=char_pairs,
+            )
+            self.assertIsNotNone(hit, f"Expected match for {src_name!r} (cas={src_cas!r})")
+            self.assertEqual(hit["cand"]["id"], expected_id, f"Wrong target for {src_name!r}")
+
+        # Dirty EF-07 pair Butane -> hydrocarbons, c3-4 remains strictly blocked even if n-butane is absent
+        dirty_only_hit = bafu_p3.match_bafu_elementary_flow(
+            bafu_en="Butane",
+            bafu_fp=bafu_p3.FP_MASS,
+            cas="",
+            src_dir="output",
+            src_cat="emissions to air",
+            src_sub="high. pop.",
+            src_unit="kg",
+            pub_by_name_comp={("hydrocarbons, c3-4", air_comp): [dirty_c34]},
+            pub_by_cas_comp={},
+            pub_by_syn_comp={("butane", air_comp): [dirty_c34]},
+            char_platform_pairs=char_pairs,
+        )
+        self.assertIsNone(dirty_only_hit)
+
 
 if __name__ == "__main__":
     unittest.main()
