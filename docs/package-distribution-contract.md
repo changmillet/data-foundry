@@ -40,7 +40,7 @@ related:
   - docs/task-authorization-contract.md
   - docs/safety-policy.md
 lastReviewedAt: 2026-12-10
-lastReviewedCommit: a9a27cb903db4f1e1be52447b90ed27dc651b6ca
+lastReviewedCommit: 8de981cda487479c6da9cef2f3c5bd6cb7593a96
 lastReviewedNote: "Foundry #368: updated pinned native TIDAS runtime inputs in specs/release/runtime-inputs.json to published tidas-toolkit v0.3.9 (commit 94cf8591195d27e1d7009c6b244ac7ee066b83a9, release run 48423608615) after independent archive SHA-256, SLSA provenance, distribution/notice v2, SPDX SBOM, ELF GLIBC 2.38, Windows PE static-CRT, and macOS handshake verification; packaging allowlist, staging, CLI 0.4.6 pin, qualification and publishing boundaries remain unchanged."
 ---
 

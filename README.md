@@ -29,7 +29,7 @@ checkPaths:
   - specs/import-profiles.json
   - test/unit/zero-javascript-ratchet.test.mts
 lastReviewedAt: 2026-12-10
-lastReviewedCommit: a9a27cb903db4f1e1be52447b90ed27dc651b6ca
+lastReviewedCommit: 8de981cda487479c6da9cef2f3c5bd6cb7593a96
 lastReviewedNote: "Foundry #368: reviewed adoption of published tidas-toolkit v0.3.9 (commit 94cf8591195d27e1d7009c6b244ac7ee066b83a9) in specs/release/runtime-inputs.json; public commands, lanes, runtime skills, and repository layout remain unchanged."
 ---
 
