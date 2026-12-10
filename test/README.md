@@ -19,9 +19,9 @@ checkPaths:
   - specs/ci/**
   - specs/module-budgets.json
   - test/**
-lastReviewedAt: 2026-12-07
-lastReviewedCommit: 221c53d1c63d4e18b6f78eb66f47f7f422828f9a
-lastReviewedNote: "Foundry #361: reviewed added unit tests for shared inside() containment, canonicalDecimal/decimalEqual parity, native zlib.crc32 workbook/fixture verification, and reports/_fusion_lib strict LLM subprocess env allowlists; test layout, naming, ratchets, and CI partitions remain unchanged."
+lastReviewedAt: 2026-12-10
+lastReviewedCommit: a9a27cb903db4f1e1be52447b90ed27dc651b6ca
+lastReviewedNote: "Foundry #368: updated test/unit/foundry-release-components.test.mts intrinsic TIDAS source_date, test/helpers/managed-package-host.mts, and test/README.md TIDAS version reference from 0.3.4 to published 0.3.9 alongside specs/release/runtime-inputs.json; test layout, naming, ratchets, and CI partitions remain unchanged."
 ---
 
 # Test Layout
@@ -93,7 +93,7 @@ Foundry tests are organized strictly by behavior responsibility rather than chro
   "host_config_root": "/absolute/host-config",
   "tidas_executable": "/absolute/tidas/bin/tidas",
   "tidas_sha256": "<reviewed executable SHA-256>",
-  "tidas_version": "0.3.4",
+  "tidas_version": "0.3.9",
   "tidas_asset_fingerprint": "<reviewed validation asset fingerprint>",
   "evidence_directory": "/absolute/scientific-repair-qa-evidence"
 }

@@ -22,9 +22,9 @@ checkPaths:
   - docs/orchestration-module-contract.md
   - docs/foundry-ai-navigation.md
   - docs/foundry-command-surface.md
-lastReviewedAt: 2026-12-07
-lastReviewedCommit: 221c53d1c63d4e18b6f78eb66f47f7f422828f9a
-lastReviewedNote: "Foundry #361: hardened reports/ external LLM CLI subprocess env allowlists and fetch timeouts, consolidated remaining src/ path-containment helpers onto shared inside(), merged duplicated canonicalDecimal, and replaced hand-rolled CRC32 with Node 24 native zlib.crc32; runtime architecture, qualification, authorization, and release boundaries remain unchanged."
+lastReviewedAt: 2026-12-10
+lastReviewedCommit: a9a27cb903db4f1e1be52447b90ed27dc651b6ca
+lastReviewedNote: "Foundry #368: reviewed adoption of published tidas-toolkit v0.3.9 (commit 94cf8591195d27e1d7009c6b244ac7ee066b83a9) in specs/release/runtime-inputs.json; runtime architecture, qualification, authorization, and release boundaries remain unchanged."
 ---
 
 # Architecture

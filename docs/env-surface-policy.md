@@ -34,9 +34,9 @@ checkPaths:
   - src/public-api.ts
   - test/scenarios/foundry-package-consumer.test.mts
   - test/unit/foundry-runtime-environment.test.mts
-lastReviewedAt: 2026-12-07
-lastReviewedCommit: 221c53d1c63d4e18b6f78eb66f47f7f422828f9a
-lastReviewedNote: "Foundry #361: reviewed strict minimal allowlist environment forwarding for external LLM CLI subprocesses in reports/ alongside shared inside() containment deduplication across runtime/package/migration modules; Foundry runtime environment surface and credential isolation policies remain unchanged."
+lastReviewedAt: 2026-12-10
+lastReviewedCommit: a9a27cb903db4f1e1be52447b90ed27dc651b6ca
+lastReviewedNote: "Foundry #368: reviewed adoption of published tidas-toolkit v0.3.9 (commit 94cf8591195d27e1d7009c6b244ac7ee066b83a9) in specs/release/runtime-inputs.json; Foundry runtime environment surface and credential isolation policies remain unchanged."
 ---
 
 # Environment Surface Policy
