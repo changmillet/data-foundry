@@ -39,8 +39,8 @@ related:
   - docs/task-authorization-contract.md
   - docs/package-distribution-contract.md
 lastReviewedAt: 2026-12-11
-lastReviewedCommit: 4c52bc05d1a925f7ba34af52b802f113db995d78
-lastReviewedNote: "Foundry #368: reviewed adoption of published tidas-toolkit v0.3.9 (commit 94cf8591195d27e1d7009c6b244ac7ee066b83a9) in specs/release/runtime-inputs.json; public facade protocol, task authority, credentials, and execution boundaries remain unchanged."
+lastReviewedCommit: ba44405711604fdc49812595d876a3c688f7501f
+lastReviewedNote: "Foundry #374: reviewed adoption of published tidas-toolkit v0.3.10 (commit 0ef98c7593431ba43fa2f42f8684c591bbf756c8) in specs/release/runtime-inputs.json; public facade protocol, task authority, credentials, and execution boundaries remain unchanged."
 ---
 
 # Public runtime protocol

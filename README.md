@@ -29,8 +29,8 @@ checkPaths:
   - specs/import-profiles.json
   - test/unit/zero-javascript-ratchet.test.mts
 lastReviewedAt: 2026-12-11
-lastReviewedCommit: 4c52bc05d1a925f7ba34af52b802f113db995d78
-lastReviewedNote: "Foundry #376: updated CI lane summary for 4-shard linux-x64 pr-fast, split test-shards-darwin (max-parallel: 2), and post-test staggered native qualification capping simultaneous macos-latest runners at 2."
+lastReviewedCommit: ba44405711604fdc49812595d876a3c688f7501f
+lastReviewedNote: "Foundry #374: reviewed adoption of published tidas-toolkit v0.3.10 (commit 0ef98c7593431ba43fa2f42f8684c591bbf756c8) in specs/release/runtime-inputs.json; public commands, lanes, runtime skills, and repository layout remain unchanged."
 ---
 
 # TianGong LCA Data Foundry

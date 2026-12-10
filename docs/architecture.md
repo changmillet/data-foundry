@@ -23,8 +23,8 @@ checkPaths:
   - docs/foundry-ai-navigation.md
   - docs/foundry-command-surface.md
 lastReviewedAt: 2026-12-11
-lastReviewedCommit: 4c52bc05d1a925f7ba34af52b802f113db995d78
-lastReviewedNote: "Foundry #368: reviewed adoption of published tidas-toolkit v0.3.9 (commit 94cf8591195d27e1d7009c6b244ac7ee066b83a9) in specs/release/runtime-inputs.json; runtime architecture, qualification, authorization, and release boundaries remain unchanged."
+lastReviewedCommit: ba44405711604fdc49812595d876a3c688f7501f
+lastReviewedNote: "Foundry #374: reviewed adoption of published tidas-toolkit v0.3.10 (commit 0ef98c7593431ba43fa2f42f8684c591bbf756c8) in specs/release/runtime-inputs.json; runtime architecture, qualification, authorization, and release boundaries remain unchanged."
 ---
 
 # Architecture

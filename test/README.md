@@ -20,8 +20,8 @@ checkPaths:
   - specs/module-budgets.json
   - test/**
 lastReviewedAt: 2026-12-11
-lastReviewedCommit: 4c52bc05d1a925f7ba34af52b802f113db995d78
-lastReviewedNote: "Foundry #376: updated CI partitioning summary for split test-shards-darwin (4 darwin-arm64 shards capped at max-parallel: 2), 19 non-macOS shards (max-parallel: 16), and post-verify-tests native quality-gate staggering (23 receipts total, peak <= 2 simultaneous macos-latest runners)."
+lastReviewedCommit: ba44405711604fdc49812595d876a3c688f7501f
+lastReviewedNote: "Foundry #374: updated test/unit/foundry-release-components.test.mts intrinsic TIDAS source_date, test/helpers/managed-package-host.mts, and test/README.md TIDAS version reference from 0.3.9 to published 0.3.10 alongside specs/release/runtime-inputs.json; test layout, naming, ratchets, and CI partitions remain unchanged."
 ---
 
 # Test Layout
@@ -93,7 +93,7 @@ Foundry tests are organized strictly by behavior responsibility rather than chro
   "host_config_root": "/absolute/host-config",
   "tidas_executable": "/absolute/tidas/bin/tidas",
   "tidas_sha256": "<reviewed executable SHA-256>",
-  "tidas_version": "0.3.9",
+  "tidas_version": "0.3.10",
   "tidas_asset_fingerprint": "<reviewed validation asset fingerprint>",
   "evidence_directory": "/absolute/scientific-repair-qa-evidence"
 }
