@@ -51,13 +51,21 @@ SCIENTIFIC_GUARDRAIL_IONIC_METAL_CAS: frozenset[str] = frozenset(
     }
 )
 
-# Origin-sensitive and carbonaceous substances that must NEVER be auto-matched via dirty synonyms.
+# Origin-sensitive unsubstituted gases, natural gas, and carbonaceous solids that must NEVER
+# be auto-matched via dirty synonyms. Substituted/halogenated methanes (e.g., Halon 1301,
+# Halon 1211, CFC-10, methanearsonate) and non-water flows (e.g., water bodies, water power)
+# are handled via precise structural checks in `is_origin_sensitive_flow()` rather than raw
+# `"methane"` / `"water"` substring matching.
 ORIGIN_SENSITIVE_SUBSTRINGS: tuple[str, ...] = (
     "carbon dioxide",
-    "methane",
     "carbon monoxide",
-    "water",
     "gas, natural",
+)
+
+_UNSUBSTITUTED_METHANE_RE = re.compile(
+    r"^methane(?:\s*(?:[\(,]\s*(?:fossil|biogenic|non-?fossil|land\s+use|land\s+transformation|"
+    r"from\s+soil|unspecified|in\s+air|air|water|soil|agricultural|rural|urban|high|low|long-term).*|\s*))?$",
+    re.IGNORECASE,
 )
 
 CARBONACEOUS_EXACT_NAMES: frozenset[str] = frozenset(
@@ -289,11 +297,15 @@ def parse_clean_synonyms(raw_text: str, *, min_len: int = 3) -> list[str]:
 
 
 def is_origin_sensitive_flow(name: str) -> bool:
-    """Return True for origin-sensitive GHGs, water flows, natural gas, or carbonaceous solids."""
+    """Return True for origin-sensitive unsubstituted GHGs, water flows, natural gas, or carbonaceous solids."""
     nl = normalize_ef_name(name)
     if not nl:
         return False
     if nl in CARBONACEOUS_EXACT_NAMES:
+        return True
+    if _UNSUBSTITUTED_METHANE_RE.match(nl):
+        return True
+    if classify_water_quality(nl) is not None:
         return True
     return any(sub in nl for sub in ORIGIN_SENSITIVE_SUBSTRINGS)
 
