@@ -21,7 +21,7 @@ checkPaths:
   - src/commands/**
   - src/lib/**
 lastReviewedAt: 2026-12-11
-lastReviewedCommit: 4c52bc05d1a925f7ba34af52b802f113db995d78
+lastReviewedCommit: 2437a336926be0abdba032a169922d81c32eb117
 lastReviewedNote: "Foundry #361: hardened reports/ external LLM CLI subprocess env allowlists and fetch timeouts, consolidated src/ path containment onto shared inside(), merged duplicated canonicalDecimal, and adopted Node 24 native zlib.crc32; zero DB write authority, auth ownership, or sibling capability boundaries changed."
 ---
 

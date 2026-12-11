@@ -20,7 +20,7 @@ checkPaths:
   - specs/module-budgets.json
   - test/**
 lastReviewedAt: 2026-12-11
-lastReviewedCommit: ba44405711604fdc49812595d876a3c688f7501f
+lastReviewedCommit: 2437a336926be0abdba032a169922d81c32eb117
 lastReviewedNote: "Foundry #374: updated test/unit/foundry-release-components.test.mts intrinsic TIDAS source_date, test/helpers/managed-package-host.mts, and test/README.md TIDAS version reference from 0.3.9 to published 0.3.10 alongside specs/release/runtime-inputs.json; test layout, naming, ratchets, and CI partitions remain unchanged."
 ---
 
