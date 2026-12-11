@@ -46,8 +46,8 @@ policy:
   require_dry_run_before_remote_write: true
   required_multilang_english_before_write: true
   preserve_source_language_variants: true
-lastReviewedAt: 2026-12-10
-lastReviewedCommit: 8de981cda487479c6da9cef2f3c5bd6cb7593a96
+lastReviewedAt: 2026-12-11
+lastReviewedCommit: 4c52bc05d1a925f7ba34af52b802f113db995d78
 lastReviewedNote: "Foundry #368: reviewed adoption of published tidas-toolkit v0.3.9 (commit 94cf8591195d27e1d7009c6b244ac7ee066b83a9) in specs/release/runtime-inputs.json; task order, gate sequence, and runtime skill policy remain unchanged."
 ---
 

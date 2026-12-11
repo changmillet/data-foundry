@@ -20,8 +20,8 @@ checkPaths:
   - specs/workspace-capability-adapters.md
   - src/commands/**
   - src/lib/**
-lastReviewedAt: 2026-12-10
-lastReviewedCommit: 8de981cda487479c6da9cef2f3c5bd6cb7593a96
+lastReviewedAt: 2026-12-11
+lastReviewedCommit: 4c52bc05d1a925f7ba34af52b802f113db995d78
 lastReviewedNote: "Foundry #361: hardened reports/ external LLM CLI subprocess env allowlists and fetch timeouts, consolidated src/ path containment onto shared inside(), merged duplicated canonicalDecimal, and adopted Node 24 native zlib.crc32; zero DB write authority, auth ownership, or sibling capability boundaries changed."
 ---
 

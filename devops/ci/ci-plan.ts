@@ -53,10 +53,12 @@ function main(args: readonly string[]): void {
   }
   const testMatrix =
     mode === "full"
-      ? foundryCiTestMatrix(tests)
+      ? foundryCiTestMatrix(tests, ["win32-x64", "linux-arm64", "linux-x64"])
       : mode === "pr-fast"
         ? foundryCiTestMatrix(tests, ["linux-x64"])
         : { include: [] };
+  const darwinTestMatrix =
+    mode === "full" ? foundryCiTestMatrix(tests, ["darwin-arm64"]) : { include: [] };
   const sealable = mode === "full" && process.env.FOUNDRY_CI_CAN_SEAL === "true";
   const result = { schema: "tiangong-foundry.ci-plan.v1", mode, source, inspection, tests, reuse };
   if (args.length) {
@@ -65,7 +67,7 @@ function main(args: readonly string[]): void {
       throw new Error("CI outputs require the owning GitHub job.");
     fs.appendFileSync(
       output,
-      `mode=${mode}\nsource_sha=${source}\ntest_plan_sha256=${tests.planSha256}\nshards=${JSON.stringify(tests.shards.map((shard) => shard.index))}\ntest_matrix=${JSON.stringify(testMatrix)}\ncapsule_name=${capsuleName}\nrun_id=${process.env.GITHUB_RUN_ID ?? ""}\nreuse_verified=${reuse.reused === true}\npackage_sha256=${String(reuse.package_sha256 ?? "")}\npackage_manifest_sha256=${String(reuse.package_manifest_sha256 ?? "")}\nsealable=${sealable}\n`,
+      `mode=${mode}\nsource_sha=${source}\ntest_plan_sha256=${tests.planSha256}\nshards=${JSON.stringify(tests.shards.map((shard) => shard.index))}\ntest_matrix=${JSON.stringify(testMatrix)}\ndarwin_test_matrix=${JSON.stringify(darwinTestMatrix)}\ncapsule_name=${capsuleName}\nrun_id=${process.env.GITHUB_RUN_ID ?? ""}\nreuse_verified=${reuse.reused === true}\npackage_sha256=${String(reuse.package_sha256 ?? "")}\npackage_manifest_sha256=${String(reuse.package_manifest_sha256 ?? "")}\nsealable=${sealable}\n`,
       "utf8",
     );
   }
