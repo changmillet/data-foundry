@@ -34,8 +34,8 @@ checkPaths:
   - src/public-api.ts
   - test/scenarios/foundry-package-consumer.test.mts
   - test/unit/foundry-runtime-environment.test.mts
-lastReviewedAt: 2026-12-10
-lastReviewedCommit: 8de981cda487479c6da9cef2f3c5bd6cb7593a96
+lastReviewedAt: 2026-12-11
+lastReviewedCommit: 4c52bc05d1a925f7ba34af52b802f113db995d78
 lastReviewedNote: "Foundry #368: reviewed adoption of published tidas-toolkit v0.3.9 (commit 94cf8591195d27e1d7009c6b244ac7ee066b83a9) in specs/release/runtime-inputs.json; Foundry runtime environment surface and credential isolation policies remain unchanged."
 ---
 

@@ -28,9 +28,9 @@ checkPaths:
   - docs/package-distribution-contract.md
   - specs/import-profiles.json
   - test/unit/zero-javascript-ratchet.test.mts
-lastReviewedAt: 2026-12-10
-lastReviewedCommit: 8de981cda487479c6da9cef2f3c5bd6cb7593a96
-lastReviewedNote: "Foundry #368: reviewed adoption of published tidas-toolkit v0.3.9 (commit 94cf8591195d27e1d7009c6b244ac7ee066b83a9) in specs/release/runtime-inputs.json; public commands, lanes, runtime skills, and repository layout remain unchanged."
+lastReviewedAt: 2026-12-11
+lastReviewedCommit: 4c52bc05d1a925f7ba34af52b802f113db995d78
+lastReviewedNote: "Foundry #376: updated CI lane summary for 4-shard linux-x64 pr-fast, split test-shards-darwin (max-parallel: 2), and post-test staggered native qualification capping simultaneous macos-latest runners at 2."
 ---
 
 # TianGong LCA Data Foundry
@@ -92,7 +92,7 @@ Artifact paths recorded by fixtures must accept both platform separators. Durabl
 
 Remote handoff commands are machine contracts, not shell snippets. `dataset-commit-handoff-plan` emits `tiangong-foundry.command-spec.v1` objects whose `executable` and `argv` are authoritative. `display` is derived for readers and is excluded from the command hash. Both commit and post-write verify specs bind the exact final rows path, bytes, and SHA-256; batch runners verify the binding immediately before `shell=false` execution.
 
-CI uses fail-closed tiered PR lanes (`docs-only`, `pr-fast` across 8 parallel `linux-x64` shards covering the full test inventory, `version-only`, and `full` four-platform qualification on release/CI/packaging/managed-runtime paths or the `ci:full` label), while final releases always run the complete four-platform gate (`max-parallel: 26`, per-platform test concurrency, verified package reuse, native assembly, aggregation, copied bootstrap, and signed capsules). Local `pnpm prepush:gate` runs the fast pre-push gate (`test:fast` + lint/toolchain/golden/surface/build/package/audit), with `pnpm prepush:gate:full` and `pnpm test` retaining the complete local scenario suite. Details are in `docs/package-distribution-contract.md`.
+CI uses fail-closed tiered PR lanes (`docs-only`, `pr-fast` across 4 parallel `linux-x64` shards covering the full test inventory, `version-only`, and `full` four-platform qualification on release/CI/packaging/managed-runtime paths or the `ci:full` label), while final releases always run the complete four-platform gate (19 non-macOS shards at `max-parallel: 16` plus 4 `darwin-arm64` shards in `test-shards-darwin` capped at `max-parallel: 2`, per-platform test concurrency, verified package reuse, post-test staggered native assembly, aggregation, copied bootstrap, and signed capsules). Local `pnpm prepush:gate` runs the fast pre-push gate (`test:fast` + lint/toolchain/golden/surface/build/package/audit), with `pnpm prepush:gate:full` and `pnpm test` retaining the complete local scenario suite. Details are in `docs/package-distribution-contract.md`.
 
 ## Production Case TDD
 

@@ -212,35 +212,155 @@ test("public bootstrap seals only its completed proof and keeps disposable direc
   assert.throws(() => inventoryCapsuleFiles(proof), /empty capsule directory/u);
 });
 
-test("full CI runs all platforms with independent tests and native qualification before their final join", () => {
+test("full CI caps macOS runner burst demand while preserving four-platform tests and native qualification", () => {
   const jobs = object(workflow("quality-gate.yml").jobs);
   const tests = object(jobs["test-shards"]),
+    darwinTests = object(jobs["test-shards-darwin"]),
+    verifyTests = object(jobs["verify-tests"]),
     native = object(jobs["quality-gate"]);
   assert.equal(object(tests.strategy).matrix, "${{ fromJSON(needs.plan.outputs.test_matrix) }}");
   assert.equal(tests["timeout-minutes"], 40);
   assert.equal(object(tests.strategy)["max-parallel"], 16);
-  const testMatrix = foundryCiTestMatrix(loadFoundryTestPlan(root)),
+  assert.equal(
+    object(darwinTests.strategy).matrix,
+    "${{ fromJSON(needs.plan.outputs.darwin_test_matrix) }}",
+  );
+  assert.equal(darwinTests["timeout-minutes"], 40);
+  assert.equal(object(darwinTests.strategy)["max-parallel"], 2);
+  assert.match(String(darwinTests.if), /mode == 'full'/u);
+  const plan = loadFoundryTestPlan(root);
+  const nonDarwinMatrix = foundryCiTestMatrix(plan, ["win32-x64", "linux-arm64", "linux-x64"]),
+    darwinMatrix = foundryCiTestMatrix(plan, ["darwin-arm64"]),
     nativeMatrix = object(object(native.strategy).matrix);
-  assert.ok(Array.isArray(testMatrix.include) && Array.isArray(nativeMatrix.include));
-  const testHosts = testMatrix.include.map(object),
+  assert.ok(
+    Array.isArray(nonDarwinMatrix.include) &&
+      Array.isArray(darwinMatrix.include) &&
+      Array.isArray(nativeMatrix.include),
+  );
+  const testHosts = [...nonDarwinMatrix.include, ...darwinMatrix.include].map(object),
     nativeHosts = nativeMatrix.include.map(object);
+  assert.equal(nonDarwinMatrix.include.length, 19);
+  assert.equal(darwinMatrix.include.length, 4);
+  assert.ok(nonDarwinMatrix.include.every((host) => host.platform !== "darwin-arm64"));
+  assert.ok(darwinMatrix.include.every((host) => host.platform === "darwin-arm64"));
   assert.deepEqual(
     [...new Set(testHosts.map((host) => host.platform))].sort(),
     [...foundryCiPlatforms].sort(),
   );
   assert.deepEqual(nativeHosts.map((host) => host.platform).sort(), [...foundryCiPlatforms].sort());
   assert.equal(testHosts.length, 23);
+  assert.ok(Array.isArray(verifyTests.needs));
+  for (const requirement of ["plan", "test-shards", "test-shards-darwin"])
+    assert.ok(verifyTests.needs.includes(requirement));
   assert.match(String(native.if), /mode == 'full'/u);
   assert.match(String(native.if), /needs\.build-package\.result == 'success'/u);
+  assert.match(String(native.if), /needs\.verify-tests\.result == 'success'/u);
   assert.ok(Array.isArray(native.needs));
-  for (const requirement of ["plan", "build-package"])
+  for (const requirement of ["plan", "build-package", "verify-tests"])
     assert.ok(native.needs.includes(requirement));
-  assert.ok(!native.needs.includes("verify-tests"));
   assert.ok(!(object(jobs["aggregate-runtime"]).needs as string[]).includes("verify-tests"));
   assert.ok((object(jobs["qualification-gate"]).needs as string[]).includes("verify-tests"));
   assert.match(String(object(jobs["aggregate-runtime"]).if), /mode == 'full'/u);
   assert.match(String(object(jobs["pr-checks"]).if), /mode == 'pr-fast'/u);
   assert.match(String(object(jobs["docs-pr"]).if), /mode == 'docs-only'/u);
+
+  assert.equal(
+    executeGuard(verifyTests, {
+      TEST_MODE: "full",
+      TEST_RESULT: "success",
+      DARWIN_TEST_RESULT: "success",
+    }),
+    0,
+  );
+  for (const bad of ["failure", "cancelled", "skipped", ""]) {
+    assert.notEqual(
+      executeGuard(verifyTests, {
+        TEST_MODE: "full",
+        TEST_RESULT: bad,
+        DARWIN_TEST_RESULT: "success",
+      }),
+      0,
+      `full TEST_RESULT=${bad}`,
+    );
+    assert.notEqual(
+      executeGuard(verifyTests, {
+        TEST_MODE: "full",
+        TEST_RESULT: "success",
+        DARWIN_TEST_RESULT: bad,
+      }),
+      0,
+      `full DARWIN_TEST_RESULT=${bad}`,
+    );
+  }
+  assert.equal(
+    executeGuard(verifyTests, {
+      TEST_MODE: "pr-fast",
+      TEST_RESULT: "success",
+      DARWIN_TEST_RESULT: "skipped",
+    }),
+    0,
+  );
+  for (const bad of ["success", "failure", "cancelled", ""]) {
+    assert.notEqual(
+      executeGuard(verifyTests, {
+        TEST_MODE: "pr-fast",
+        TEST_RESULT: "success",
+        DARWIN_TEST_RESULT: bad,
+      }),
+      0,
+      `pr-fast DARWIN_TEST_RESULT=${bad}`,
+    );
+  }
+});
+
+test("ci-plan writes disjoint non-darwin and darwin matrices to GITHUB_OUTPUT in full mode", (t) => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "foundry-ci-plan-output-"));
+  t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
+  const outputPath = path.join(scratch, "github-output.txt");
+  fs.writeFileSync(outputPath, "", "utf8");
+  const head = spawnSync("git", ["rev-parse", "HEAD"], {
+    cwd: root,
+    encoding: "utf8",
+  }).stdout.trim();
+  const result = spawnSync(
+    process.execPath,
+    [path.join(root, "devops/ci/ci-plan.ts"), "--github-output"],
+    {
+      cwd: root,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GITHUB_ACTIONS: "true",
+        GITHUB_EVENT_NAME: "workflow_dispatch",
+        GITHUB_SHA: head,
+        GITHUB_RUN_ID: "12345",
+        GITHUB_OUTPUT: outputPath,
+        FOUNDRY_CI_CAN_SEAL: "false",
+        FOUNDRY_CI_SOURCE_SHA: "",
+        FOUNDRY_CI_BASE_SHA: "",
+      },
+    },
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  const outputs = Object.fromEntries(
+    fs
+      .readFileSync(outputPath, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => {
+        const index = line.indexOf("=");
+        return [line.slice(0, index), line.slice(index + 1)];
+      }),
+  );
+  assert.equal(outputs.mode, "full");
+  const mainMatrix = object(JSON.parse(outputs.test_matrix));
+  const darwinMatrix = object(JSON.parse(outputs.darwin_test_matrix));
+  assert.ok(Array.isArray(mainMatrix.include) && Array.isArray(darwinMatrix.include));
+  assert.equal(mainMatrix.include.length, 19);
+  assert.equal(darwinMatrix.include.length, 4);
+  assert.ok(mainMatrix.include.every((item) => object(item).platform !== "darwin-arm64"));
+  assert.ok(darwinMatrix.include.every((item) => object(item).platform === "darwin-arm64"));
 });
 
 test("publication consumes signed complete source qualification and retains every release dependency", () => {
