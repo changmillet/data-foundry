@@ -90,7 +90,7 @@ checkPaths:
   - src/lib/import-curation/mutation-manifest.ts
   - test/commands/*.test.mts
 lastReviewedAt: 2026-12-11
-lastReviewedCommit: 4c52bc05d1a925f7ba34af52b802f113db995d78
+lastReviewedCommit: 2437a336926be0abdba032a169922d81c32eb117
 lastReviewedNote: "Foundry #361: reviewed Phase-2 reports LLM subprocess env allowlist/timeout hardening and core src/ deduplication onto shared inside(), canonicalDecimal, and native Node 24 zlib.crc32; workspace project ownership, normal surfaces, and routing boundaries remain unchanged."
 ---
 

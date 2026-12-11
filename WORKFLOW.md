@@ -47,7 +47,7 @@ policy:
   required_multilang_english_before_write: true
   preserve_source_language_variants: true
 lastReviewedAt: 2026-12-11
-lastReviewedCommit: ba44405711604fdc49812595d876a3c688f7501f
+lastReviewedCommit: 2437a336926be0abdba032a169922d81c32eb117
 lastReviewedNote: "Foundry #374: reviewed adoption of published tidas-toolkit v0.3.10 (commit 0ef98c7593431ba43fa2f42f8684c591bbf756c8) in specs/release/runtime-inputs.json; task order, gate sequence, and runtime skill policy remain unchanged."
 ---
 
