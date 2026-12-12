@@ -33,8 +33,8 @@ checkPaths:
   - prettier.config.ts
   - tsconfig*.json
 lastReviewedAt: 2026-12-12
-lastReviewedCommit: 902b945fe5478786d55c4b1b65eb43019c500158
-lastReviewedNote: "Foundry #380: reviewed platform-specific CI scheduling and bounded read-only npm diagnostics/recovery; ownership, source/consumer separation, qualification, task, credential, and no-replay boundaries remain unchanged."
+lastReviewedCommit: 7b46af3db84d539d36205a640d2d5bf4778d0b51
+lastReviewedNote: "Foundry #380 follow-up: reviewed two source-bound Linux timing scenarios, normalized worst-case scheduling and held-out evidence. Original macOS/Windows policies, complete source/runtime qualification, ownership, task/credential gates and no-publish-replay boundaries remain unchanged."
 ---
 
 # AGENTS.md - TianGong LCA Data Foundry

@@ -594,11 +594,11 @@ test("Windows isolates both retained deadline suites and balances the remaining 
       foundryPlatformTestShards(plan, platform),
       planFoundryTestShards(
         inventory,
-        { ...durations, ...nativeDurations[platform] },
+        durations,
         count,
         undefined,
         foundryCiTestConcurrencyForPlatform(platform),
-        true,
+        nativeDurations[platform],
       ).shards,
     );
 });

@@ -46,8 +46,8 @@ related:
   - docs/public-runtime-contract.md
   - docs/package-distribution-contract.md
 lastReviewedAt: 2026-12-12
-lastReviewedCommit: 902b945fe5478786d55c4b1b65eb43019c500158
-lastReviewedNote: "Foundry #380: reviewed source-hash-bound platform timing profiles, unchanged Windows safeguards and complete qualification, and resource/attempt/elapsed diagnostics with bounded read-only npm recovery. Package/public runtime, task, credential, and no-replay authority remain unchanged."
+lastReviewedCommit: 7b46af3db84d539d36205a640d2d5bf4778d0b51
+lastReviewedNote: "Foundry #380 follow-up: reviewed two source-bound Linux timing scenarios, normalized worst-case scheduling and held-out evidence. Original macOS/Windows policies, complete source/runtime qualification, ownership, task/credential gates and no-publish-replay boundaries remain unchanged."
 ---
 
 # Runtime context
