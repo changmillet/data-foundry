@@ -1,4 +1,7 @@
-import { TransientFoundryReadbackError } from "./foundry-release-readback.ts";
+import {
+  TransientFoundryReadbackError,
+  type FoundryReadbackResource,
+} from "./foundry-release-readback.ts";
 import { createHash, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -422,7 +425,11 @@ export async function verifyNpmReleaseEvidence(input: {
   });
 }
 
-async function fetchPublicBytes(url: string, limit: number): Promise<Buffer> {
+async function fetchPublicBytes(
+  url: string,
+  limit: number,
+  resource: FoundryReadbackResource,
+): Promise<Buffer> {
   let response: Response;
   try {
     response = await fetch(url, {
@@ -432,16 +439,18 @@ async function fetchPublicBytes(url: string, limit: number): Promise<Buffer> {
     });
   } catch {
     throw new TransientFoundryReadbackError(
-      "Public registry transport is temporarily unavailable.",
+      `Public registry ${resource} transport is temporarily unavailable.`,
+      resource,
     );
   }
   if (!response.ok || !response.body) {
     await response.body?.cancel();
     if ([404, 408, 429].includes(response.status) || response.status >= 500)
       throw new TransientFoundryReadbackError(
-        `Public npm release download failed with HTTP ${response.status}.`,
+        `Public npm release ${resource} download failed with HTTP ${response.status}.`,
+        resource,
       );
-    throw new Error(`Public npm release download failed with HTTP ${response.status}.`);
+    throw new Error(`Public npm release ${resource} download failed with HTTP ${response.status}.`);
   }
   const length = response.headers.get("content-length");
   if (length !== null && (!/^\d+$/u.test(length) || Number(length) > limit)) {
@@ -477,14 +486,15 @@ export async function verifyPublicNpmRelease(expected: NpmReleaseExpectation): P
   const metadataBytes = await fetchPublicBytes(
     `${registry}/${encodeURIComponent(policy.name)}/${expectation.version}`,
     maxMetadataBytes,
+    "metadata",
   );
   const metadata = validateNpmReleaseMetadata(
     parseJson(metadataBytes, maxMetadataBytes, "metadata"),
     expectation,
   );
   const [tarballBytes, attestationBytes] = await Promise.all([
-    fetchPublicBytes(metadata.tarballUrl, maxTarballBytes),
-    fetchPublicBytes(metadata.attestationUrl, maxAttestationBytes),
+    fetchPublicBytes(metadata.tarballUrl, maxTarballBytes, "tarball"),
+    fetchPublicBytes(metadata.attestationUrl, maxAttestationBytes, "attestations"),
   ]);
   const evidence = await verifyNpmReleaseEvidence({
     expected: expectation,

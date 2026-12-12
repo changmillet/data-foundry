@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import os from "node:os";
 import test from "node:test";
 import { spawnSync } from "node:child_process";
+import { loadFoundryNativeDurations } from "../../devops/ci/foundry-ci-native.ts";
 import {
   loadFoundryWindowsExecutionInput,
   foundryRetainedTestFiles,
@@ -583,6 +584,7 @@ test("Windows isolates both retained deadline suites and balances the remaining 
       .filter((file) => allDurations[file] !== undefined)
       .map((file) => [file, allDurations[file]]),
   );
+  const nativeDurations = loadFoundryNativeDurations(root, inventory, profile.native_execution);
   for (const [platform, count] of [
     ["linux-x64", 4],
     ["linux-arm64", 4],
@@ -596,6 +598,7 @@ test("Windows isolates both retained deadline suites and balances the remaining 
         count,
         undefined,
         foundryCiTestConcurrencyForPlatform(platform),
+        nativeDurations[platform],
       ).shards,
     );
 });

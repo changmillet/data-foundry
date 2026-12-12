@@ -9,6 +9,12 @@ import {
   type FoundryWindowsExecutionInput,
 } from "./foundry-ci-windows.ts";
 
+import {
+  loadFoundryNativeDurations,
+  planFoundryNativeShards,
+  type FoundryNativeScenario,
+} from "./foundry-ci-native.ts";
+
 export const foundryCiTestConcurrency = 2;
 
 export const foundryCiPlatformTestConcurrency = Object.freeze({
@@ -65,6 +71,7 @@ export function planFoundryTestShards(
   count: number,
   execution?: FoundryWindowsExecutionInput,
   concurrency = foundryCiTestConcurrency,
+  nativeScenarios?: readonly FoundryNativeScenario[],
 ): FoundryTestPlan {
   if (!Number.isInteger(count) || count < 1 || count > selectedFiles.length)
     throw new Error("CI shard count must select at least one test file per shard.");
@@ -105,6 +112,33 @@ export function planFoundryTestShards(
       shards: Object.freeze(shards),
     });
   }
+  const native =
+    nativeScenarios === undefined
+      ? null
+      : planFoundryNativeShards(files, durations, count, nativeScenarios, concurrency);
+  if (native)
+    return Object.freeze({
+      schema: "tiangong-foundry.ci-test-plan.v1",
+      planSha256: createHash("sha256")
+        .update(
+          JSON.stringify({
+            count,
+            weighted,
+            concurrency,
+            native: native.binding,
+            shards: native.shards,
+          }),
+        )
+        .digest("hex"),
+      unprofiledFiles: Object.freeze(
+        files.filter(
+          (file) =>
+            durations[file] === undefined &&
+            nativeScenarios?.every((s) => s.weightsSeconds[file] === undefined),
+        ),
+      ),
+      shards: Object.freeze(native.shards.map((shard) => Object.freeze(shard))),
+    });
   const shards = Array.from({ length: count }, (_, offset) => ({
     index: offset + 1,
     total: count,
@@ -270,6 +304,10 @@ export function loadFoundryTestPlan(root: string, count = 4): FoundryTestPlan {
   )
     throw new Error("CI shard counts must bind every supported platform exactly.");
   const configured = counts as Record<string, unknown>;
+  const native =
+    input.native_execution === undefined
+      ? undefined
+      : loadFoundryNativeDurations(root, files, input.native_execution);
   const plans = Object.keys(foundryCiPlatformHosts).map((platform) => {
     const size = configured[platform];
     if (
@@ -289,6 +327,7 @@ export function loadFoundryTestPlan(root: string, count = 4): FoundryTestPlan {
           ? loadFoundryWindowsExecutionInput(root, files, input.windows_execution)
           : undefined,
         foundryCiTestConcurrencyForPlatform(platform),
+        native?.[platform],
       ),
     ] as const;
   });

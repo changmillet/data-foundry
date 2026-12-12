@@ -1963,5 +1963,9 @@
   "windows_execution": {
     "file": "specs/ci/windows-test-observations.json",
     "canonical_sha256": "967a9f2b12474e173ef1917c72484c9296b914bc7d9297ba526c3b8b3720325f"
+  },
+  "native_execution": {
+    "file": "specs/ci/native-test-observations.json",
+    "canonical_sha256": "32f259162042d482089103f751fb9e62ee7edbc3fc334f9c80617885c13ecc95"
   }
 }

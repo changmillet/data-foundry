@@ -28,9 +28,9 @@ checkPaths:
   - docs/package-distribution-contract.md
   - specs/import-profiles.json
   - test/unit/zero-javascript-ratchet.test.mts
-lastReviewedAt: 2026-12-11
-lastReviewedCommit: 2437a336926be0abdba032a169922d81c32eb117
-lastReviewedNote: "Foundry #374: reviewed adoption of published tidas-toolkit v0.3.10 (commit 0ef98c7593431ba43fa2f42f8684c591bbf756c8) in specs/release/runtime-inputs.json; public commands, lanes, runtime skills, and repository layout remain unchanged."
+lastReviewedAt: 2026-12-12
+lastReviewedCommit: 7b46af3db84d539d36205a640d2d5bf4778d0b51
+lastReviewedNote: "Foundry #380 follow-up: reviewed two source-bound Linux timing scenarios, normalized worst-case scheduling and held-out evidence. Original macOS/Windows policies, complete source/runtime qualification, ownership, task/credential gates and no-publish-replay boundaries remain unchanged."
 ---
 
 # TianGong LCA Data Foundry
