@@ -9,6 +9,8 @@ import {
   type FoundryWindowsExecutionInput,
 } from "./foundry-ci-windows.ts";
 
+import { loadFoundryNativeDurations } from "./foundry-ci-native.ts";
+
 export const foundryCiTestConcurrency = 2;
 
 export const foundryCiPlatformTestConcurrency = Object.freeze({
@@ -65,6 +67,7 @@ export function planFoundryTestShards(
   count: number,
   execution?: FoundryWindowsExecutionInput,
   concurrency = foundryCiTestConcurrency,
+  balanceByWall = false,
 ): FoundryTestPlan {
   if (!Number.isInteger(count) || count < 1 || count > selectedFiles.length)
     throw new Error("CI shard count must select at least one test file per shard.");
@@ -114,16 +117,25 @@ export function planFoundryTestShards(
   for (const item of [...weighted].sort(
     (a, b) => b.seconds - a.seconds || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0),
   )) {
-    const shard = shards.reduce((least, next) =>
-      next.estimatedSeconds < least.estimatedSeconds ? next : least,
-    );
+    const shard = balanceByWall
+      ? [...shards].sort(
+          (a, b) =>
+            estimatedWallSeconds([...a.files, item.file], durations, concurrency) -
+              estimatedWallSeconds([...b.files, item.file], durations, concurrency) ||
+            a.estimatedSeconds - b.estimatedSeconds ||
+            a.index - b.index,
+        )[0]
+      : shards.reduce((least, next) =>
+          next.estimatedSeconds < least.estimatedSeconds ? next : least,
+        );
     shard.files.push(item.file);
     shard.estimatedSeconds += item.seconds;
   }
   if (shards.some((shard) => shard.files.length === 0))
     throw new Error("CI shard count produced an empty shard.");
-  const digestInput =
-    concurrency === foundryCiTestConcurrency
+  const digestInput = balanceByWall
+    ? { count, weighted, concurrency, balance: "lexical-wall-v1", shards }
+    : concurrency === foundryCiTestConcurrency
       ? { count, weighted }
       : { count, weighted, concurrency };
   const planSha256 = createHash("sha256").update(JSON.stringify(digestInput)).digest("hex");
@@ -270,6 +282,10 @@ export function loadFoundryTestPlan(root: string, count = 4): FoundryTestPlan {
   )
     throw new Error("CI shard counts must bind every supported platform exactly.");
   const configured = counts as Record<string, unknown>;
+  const native =
+    input.native_execution === undefined
+      ? undefined
+      : loadFoundryNativeDurations(root, files, input.native_execution);
   const plans = Object.keys(foundryCiPlatformHosts).map((platform) => {
     const size = configured[platform];
     if (
@@ -283,12 +299,13 @@ export function loadFoundryTestPlan(root: string, count = 4): FoundryTestPlan {
       platform,
       planFoundryTestShards(
         files,
-        selectedDurations,
+        { ...selectedDurations, ...native?.[platform] },
         size,
         platform === "win32-x64" && size >= 10 && input.windows_execution !== undefined
           ? loadFoundryWindowsExecutionInput(root, files, input.windows_execution)
           : undefined,
         foundryCiTestConcurrencyForPlatform(platform),
+        native?.[platform] !== undefined,
       ),
     ] as const;
   });

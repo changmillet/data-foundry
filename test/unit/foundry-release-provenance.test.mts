@@ -296,3 +296,30 @@ test("unverified, corrupt, missing or ambiguous evidence cannot produce a verifi
     /DSSE/iu,
   );
 });
+
+test("public readback identifies the invisible registry resource without exposing request data", async (t) => {
+  const { verifyPublicNpmRelease } =
+    await import("../../devops/release/foundry-release-provenance.ts");
+  const { TransientFoundryReadbackError } =
+    await import("../../devops/release/foundry-release-readback.ts");
+  for (const resource of ["metadata", "tarball", "attestations"] as const) {
+    const mocked = t.mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
+      const url = String(input);
+      if (
+        (resource === "metadata" && !url.includes(".tgz") && !url.includes("/attestations/")) ||
+        (resource === "tarball" && url.includes(".tgz")) ||
+        (resource === "attestations" && url.includes("/attestations/"))
+      )
+        return new Response("", { status: 404 });
+      return new Response(url.includes(".tgz") ? tarball : JSON.stringify(metadata()));
+    });
+    await assert.rejects(
+      verifyPublicNpmRelease(cli),
+      (error: unknown) =>
+        error instanceof TransientFoundryReadbackError &&
+        error.resource === resource &&
+        error.message.includes(resource),
+    );
+    mocked.mock.restore();
+  }
+});

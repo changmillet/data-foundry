@@ -19,9 +19,9 @@ checkPaths:
   - specs/ci/**
   - specs/module-budgets.json
   - test/**
-lastReviewedAt: 2026-12-11
-lastReviewedCommit: 2437a336926be0abdba032a169922d81c32eb117
-lastReviewedNote: "Foundry #374: updated test/unit/foundry-release-components.test.mts intrinsic TIDAS source_date, test/helpers/managed-package-host.mts, and test/README.md TIDAS version reference from 0.3.9 to published 0.3.10 alongside specs/release/runtime-inputs.json; test layout, naming, ratchets, and CI partitions remain unchanged."
+lastReviewedAt: 2026-12-12
+lastReviewedCommit: 902b945fe5478786d55c4b1b65eb43019c500158
+lastReviewedNote: "Foundry #380: reviewed source-hash-bound platform timing profiles, unchanged Windows safeguards and complete qualification, and resource/attempt/elapsed diagnostics with bounded read-only npm recovery. Package/public runtime, task, credential, and no-replay authority remain unchanged."
 ---
 
 # Test Layout
@@ -80,6 +80,7 @@ Foundry tests are organized strictly by behavior responsibility rather than chro
 
 - Full four-platform source CI partitions the complete test inventory into 4 shards on `linux-x64` (`--test-concurrency=4`), 4 on `linux-arm64` (`--test-concurrency=4`), 4 on `darwin-arm64` (`--test-concurrency=3`), and 11 on `win32-x64` (`--test-concurrency=2`), running the 19 non-macOS shards in `test-shards` (`max-parallel: 16`) and the 4 `darwin-arm64` shards in `test-shards-darwin` (`max-parallel: 2`), with native `quality-gate` staggered after `verify-tests` (23 receipts total, 40-minute job limit, peak <= 2 simultaneous `macos-latest` runners, isolated Node processes per file).
 - `devops/ci/ci-plan.ts` binds the global plan hash over every platform shard and concurrency mapping using `specs/ci/test-durations.json` and the digest-bound `specs/ci/windows-test-observations.json` dual timing scenario; Windows reserves dedicated partitions for the native-draft and repair-successor suites and bounds remaining partitions under `estimatedWallSeconds * 1.2 + 90 < 2400`.
+- Linux/macOS additionally select digest-bound `specs/ci/native-test-observations.json` measurements only when normalized test source hashes match; their assignment minimizes the modeled lexical worker queue. Changed/new files retain fallback weights, and the complete partition/algorithm remains plan-bound. [Measured baseline](../docs/archive/delivery-review-history.md#platform-specific-ci-timing-refresh-2026-12-12).
 - `devops/ci/ci-test-reporter.ts` loads by `file:` URL for Windows drive-letter portability and writes a separate native TAP diagnostic file alongside the machine event report; hosted Windows shard receipts attach diagnostic-only `host_observation` (`tiangong-foundry.ci-test-host.v1`) without affecting pass/fail qualification.
 - Pull requests select fail-closed lanes: `docs-only` (`ci-docs-gate.ts` on `ubuntu-latest`), `pr-fast` (all test files across 4 `linux-x64` shards + `pr-checks` + `build-package` on `ubuntu-latest`), `version-only` (`ci-version-gate.ts`), or `full` (automatic for release/CI/build/packaging/toolchain/managed-runtime paths or `ci:full` label). Final release `workflow_call` workflows always require complete four-platform tests, native qualification, aggregation, and copied bootstrap.
 

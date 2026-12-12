@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { readBackWithBudget } from "./foundry-release-readback.ts";
 import path from "node:path";
 import {
   npmReleasePolicy,
@@ -47,7 +48,7 @@ async function main(args: readonly string[]): Promise<void> {
     if (fs.existsSync(output))
       throw new Error("Release evidence output already exists; it will not be overwritten.");
   }
-  const result = await verifyPublicNpmRelease(expected);
+  const result = await readBackWithBudget(() => verifyPublicNpmRelease(expected));
   if (output !== undefined) {
     fs.mkdirSync(output, { mode: 0o700 });
     const files = {

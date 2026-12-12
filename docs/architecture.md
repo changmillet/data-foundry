@@ -22,9 +22,9 @@ checkPaths:
   - docs/orchestration-module-contract.md
   - docs/foundry-ai-navigation.md
   - docs/foundry-command-surface.md
-lastReviewedAt: 2026-12-11
-lastReviewedCommit: 2437a336926be0abdba032a169922d81c32eb117
-lastReviewedNote: "Foundry #374: reviewed adoption of published tidas-toolkit v0.3.10 (commit 0ef98c7593431ba43fa2f42f8684c591bbf756c8) in specs/release/runtime-inputs.json; runtime architecture, qualification, authorization, and release boundaries remain unchanged."
+lastReviewedAt: 2026-12-12
+lastReviewedCommit: 902b945fe5478786d55c4b1b65eb43019c500158
+lastReviewedNote: "Foundry #380: reviewed platform-specific CI scheduling and bounded read-only npm diagnostics/recovery; ownership, source/consumer separation, qualification, task, credential, and no-replay boundaries remain unchanged."
 ---
 
 # Architecture
