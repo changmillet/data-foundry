@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Stage B4c: Deterministic ISIC Rev.5, CPC 2.1, ILCD Location & Support Convergence Decisions.
+"""Stage B4c: ISIC Rev.5, CPC 2.1, ILCD Location & Support Convergence Candidates.
 
 Generates four schema-verified B4 decision artifacts under
 `.foundry/workspaces/uslci-fusion-20261205/b4_resolution/`:
   1. `process_classification_decisions.json` (all 2,048 processes -> exact ISIC Rev.5 L0..L3 chain)
-  2. `flow_classification_decisions.json` (all 1,817 product/waste flows -> exact CPC 2.1 L0..L4 chain)
+  2. `flow_classification_decisions.json` (resolved CPC chains plus every manual-review row)
   3. `location_normalization_decisions.json` (all 97 locations -> valid ILCD @location + preserved region tag)
   4. `support_convergence_decisions.json` (all 21 FPs & 14 UGs -> live DB public/USLCI canonical refs)
+
+The flow JSON has a reader-facing `flow_classification_review.md` companion.
+Unresolved evidence yields a nonzero exit after all candidate artifacts are written;
+these historical/offline candidates confer no current write authorization.
 """
 
 from __future__ import annotations
@@ -16,6 +20,7 @@ from collections import Counter
 import gzip
 import json
 from pathlib import Path
+import re
 import sys
 from typing import Any
 
@@ -24,6 +29,18 @@ import _common  # noqa: E402
 
 
 CANADIAN_BA_CODES: frozenset[str] = frozenset({"IESO", "HQT", "MHEB", "BCHA", "NBSO"})
+
+CPC_21_SOURCE = "https://unstats.un.org/unsd/classifications/unsdclassifications/cpcv21.pdf"
+
+
+class CpcManualReviewRequired(ValueError):
+    """The product evidence cannot establish a CPC subclass; never invent a default."""
+
+
+def _cpc_product_basis(code: str, evidence: str) -> tuple[str, str]:
+    # These are offline classification candidates, not a current decision-task proof
+    # or permission to replay the historical import.
+    return code, f"CPC 2.1 {code}: {evidence}; source: {CPC_21_SOURCE}"
 
 
 def build_hierarchy_index(schema_path: Path) -> tuple[dict[str, dict[str, Any]], dict[str, list[dict[str, str]]]]:
@@ -124,8 +141,54 @@ def map_net_new_process_isic(name: str, category: str) -> tuple[str, str]:
     raise ValueError(f"Unmapped net-new process category: {cat!r} (name={name!r})")
 
 
+def product_evidence_cpc(name: str, flow_type: str) -> tuple[str, str] | None:
+    """Independent narrow content check, with no industry or retained-decision input.
+
+    Return a supported subclass, None outside these reviewed product families, or
+    raise CpcManualReviewRequired where a family needs missing physical evidence.
+    None is not a passed semantic audit of another classification.
+    """
+    nm = (name or "").strip().lower()
+    core = nm.split(";", 1)[0].strip()
+    if flow_type != "PRODUCT_FLOW":
+        return None
+
+    # Product semantics precede industry hints. CPC 2.1 explanatory notes and
+    # titles distinguish animal-feed preparations, raw forage and live animals.
+    if re.match(r"alfalfa\b", core):
+        if re.search(r"\b(meal|pellets?)\b", core):
+            return _cpc_product_basis("23320", "alfalfa meal/pellets, not raw forage")
+        if re.search(r"\b(hay|forage|silage)\b", core):
+            return _cpc_product_basis("01912", "alfalfa forage/hay, not oleaginous fruit")
+        raise CpcManualReviewRequired("Alfalfa physical form (raw forage versus meal/pellets) needs review")
+    if re.match(r"(?:corn|maize) silage\b", core):
+        return _cpc_product_basis("01911", "maize for forage/silage, not prepared compound feed")
+    if re.match(r"nitrogen(?:ous)? fertili[sz]er mix\b", core):
+        return _cpc_product_basis("34619", "nitrogenous fertilizer mixture, not the crop's industry")
+    if re.search(r"\b(?:cattle|swine|pig|cow|animal) feed\b", core) or re.match(
+        r"(?:grow|nursery|sow) rations\b", core
+    ) or (
+        re.match(r"(?:vitamin premix|trace minerals mixture)\b", core)
+        and re.search(r"\b(?:swine|pig|cow|cattle|animal) feed\b", nm)
+    ):
+        return _cpc_product_basis("23319", "prepared livestock feed/ration, not a live animal")
+    if re.match(r"power plant construction\b", core):
+        return _cpc_product_basis("53262", "power-generating plant structure, not transmission cables")
+    if re.match(r"(?:polyvinyl chloride|pvc)\b", core):
+        if "primary form" in core and not re.search(r"\b(pipe|sheet|film|waste|scrap)\b", core):
+            return _cpc_product_basis("34730", "vinyl chloride polymer explicitly in primary forms")
+        raise CpcManualReviewRequired(
+            "PVC physical form is unproven: CPC 34730 requires primary forms; articles/waste differ"
+        )
+    if "combustion" in core:
+        raise CpcManualReviewRequired("Combustion activity is not evidence of a fuel or engine product")
+    if re.search(r"\bmeat\b", core):
+        raise CpcManualReviewRequired("Meat product preservation/form needs review; farm/manure context is not its CPC class")
+    return None
+
+
 def map_net_new_flow_cpc(name: str, flow_type: str, category: str) -> tuple[str, str]:
-    """Deterministic CPC 2.1 leaf code mapping for net-new product/waste flows."""
+    """Propose CPC candidates; NAICS industry hints cannot override reviewed product evidence."""
     cat = (category or "").strip()
     nm = (name or "").strip().lower()
 
@@ -139,11 +202,14 @@ def map_net_new_flow_cpc(name: str, flow_type: str, category: str) -> tuple[str,
         if "sludge" in nm:
             return "39920", "Sludge waste"
         return "39990", "Other wastes n.e.c."
-
+    product = product_evidence_cpc(name, flow_type)
+    if product is not None:
+        return product
+    core = nm.split(";", 1)[0].strip()
     if "2211:" in cat or nm.startswith("electricity"):
         return "17100", "Electrical energy"
     if "2371:" in cat:
-        return "53242", "Long-distance communication and power lines (cables)"
+        raise CpcManualReviewRequired("Utility-construction industry does not identify the constructed product")
     if "2362:" in cat:
         return "53129", "Other non-residential buildings"
     if "2121:" in cat or nm.startswith("coal"):
@@ -154,16 +220,16 @@ def map_net_new_flow_cpc(name: str, flow_type: str, category: str) -> tuple[str,
         return "12020", "Natural gas, liquefied or in the gaseous state"
     if "Equipment" in cat:
         return "43121", "Internal combustion / oil & gas field equipment service"
-    if "1122:" in cat or "pig" in nm or "swine" in nm or "hog" in nm:
+    if re.fullmatch(r"(?:market |feeder )?(?:piglets?|pigs?|swine|hogs?)", core):
         return "02140", "Swine / pigs"
-    if "1121:" in cat or "cattle" in nm or "calves" in nm or "calf" in nm:
+    if re.fullmatch(r"(?:beef )?(?:cattle|calves|calf)", core):
         return "02111", "Cattle"
-    if "1111:" in cat:
-        if "soy" in nm:
-            return "01412", "Soya beans, other"
+    if "soybean seed" in nm:
+        return "01411", "Soya beans, seed for planting"
+    if re.match(r"soybeans?(?:;|$)", nm):
+        return "01412", "Soya beans, other"
+    if re.match(r"(?:maize|corn grain)\b", nm):
         return "01122", "Maize (corn), other"
-    if "1119:" in cat:
-        return "01499", "Other oleaginous/crop products n.e.c."
     if "1151:" in cat or "drying;" in nm:
         return "86119", "Other support services to crop production"
     if "3111:" in cat or "feed" in nm or "fishmeal" in nm or "plasma;" in nm or "lysine" in nm:
@@ -238,10 +304,98 @@ def map_net_new_flow_cpc(name: str, flow_type: str, category: str) -> tuple[str,
         return "33380", "Lubricants"
     if any(k in nm for k in ("chemical", "compound", "organic", "ethanol", "methanol", "glycol", "urea", "resin", "polymer")):
         return "34110", "Basic organic chemicals"
-    return "34231", f"Fallback CUTOFF industrial chemical/material ({cat})"
+    raise CpcManualReviewRequired("No product-specific CPC evidence; industry/category alone is insufficient")
 
 
-def main() -> None:
+def classify_flow_records(
+    records: list[dict[str, Any]],
+    verified_decisions: dict[str, dict[str, Any]],
+    cpc_chains: dict[str, list[dict[str, str]]],
+) -> dict[str, Any]:
+    """Build all resolved candidates and a complete unresolved roster in one report.
+
+    A fresh report replaces the previous result even when review is needed. Missing
+    rows never silently inherit an older decision. Consumers must reject a non-
+    completed status before materialization.
+    """
+    decisions: dict[str, dict[str, Any]] = {}
+    stats: Counter[str] = Counter()
+    manual_review: list[dict[str, str]] = []
+    total = 0
+    for row in records:
+        flow_type = str(row.get("flowType") or "")
+        if flow_type not in {"PRODUCT_FLOW", "WASTE_FLOW"}:
+            continue
+        total += 1
+        fid = str(row["@id"]).lower()
+        name, category = str(row.get("name") or ""), str(row.get("category") or "")
+        try:
+            product = product_evidence_cpc(name, flow_type)
+        except CpcManualReviewRequired as exc:
+            manual_review.append({"id": fid, "name": name, "flow_type": flow_type, "category": category, "reason": str(exc)})
+            continue
+        if product is not None:
+            code, basis = product
+            source = "product_evidence_cpc21"
+        elif fid in verified_decisions:
+            code = verified_decisions[fid]["code"]
+            basis = verified_decisions[fid]["basis"]
+            source = "v6_verified"
+        else:
+            try:
+                code, basis = map_net_new_flow_cpc(name, flow_type, category)
+            except CpcManualReviewRequired as exc:
+                manual_review.append({"id": fid, "name": name, "flow_type": flow_type, "category": category, "reason": str(exc)})
+                continue
+            source = "b4_deterministic_cpc"
+        if code not in cpc_chains:
+            raise ValueError(f"Invalid CPC code {code!r} for flow {fid}")
+        decisions[fid] = {"code": code, "source": source, "basis": basis, "chain": cpc_chains[code]}
+        previous = verified_decisions.get(fid)
+        if previous is not None and previous["code"] != code:
+            decisions[fid]["superseded_verified_decision"] = dict(previous)
+        stats[source] += 1
+    return {
+        "status": "completed_with_manual_review" if manual_review else "completed",
+        "total_product_waste_flows": total,
+        "resolved_count": len(decisions),
+        "stats": dict(stats),
+        "fallback_count": 0,
+        "fallback_flows": [],
+        "manual_review_count": len(manual_review),
+        "manual_review_flows": manual_review,
+        "decisions": decisions,
+    }
+
+
+def render_flow_classification_review(report: dict[str, Any]) -> str:
+    """Reader-facing companion to the complete machine review roster."""
+    lines = [
+        "# USLCI CPC candidate review",
+        "",
+        f"Status: `{report['status']}`",
+        f"Resolved {report['resolved_count']}/{report['total_product_waste_flows']} candidates. "
+        f"manual review: {report['manual_review_count']}.",
+        "",
+        "Candidates and retained v6 decisions are not proof of complete semantic correctness or write authorization.",
+        "Unresolved rows are absent from decisions; never reuse a prior result for those rows.",
+        "",
+    ]
+    if report["manual_review_count"]:
+        lines.extend([
+            "## Required review",
+            "",
+            "Resolve each row from full product/physical-form evidence through the current classification "
+            "decision task; retain its context binding. Rerun candidate preparation and dependent gates "
+            "before import continuation. A non-completed report must block downstream materialization.",
+            "",
+        ])
+        for row in report["manual_review_flows"]:
+            lines.append(f"- `{row['id']}` — {row['name']}: {row['reason']}")
+    return "\n".join(lines) + "\n"
+
+
+def main() -> int:
     ws = _common.resolve_workspace_dir()
     src_dir = ws / "merged_source_09_elci"
     res_dir = ws / "b4_resolution"
@@ -308,44 +462,18 @@ def main() -> None:
     )
 
     # 2. Product/Waste flow classifications (all 1,817)
-    flow_decisions: dict[str, dict[str, Any]] = {}
-    flow_stats = Counter()
-    fallback_flows: list[dict[str, str]] = []
-    for f in sorted((src_dir / "flows").glob("*.json")):
-        d = json.loads(f.read_text(encoding="utf-8"))
-        ft = str(d.get("flowType") or "")
-        if ft not in {"PRODUCT_FLOW", "WASTE_FLOW"}:
-            continue
-        fid = str(d["@id"]).lower()
-        name = str(d.get("name") or "")
-        cat = str(d.get("category") or "")
-        if fid in v6_flow:
-            code = v6_flow[fid]["code"]
-            source = "v6_verified"
-            basis = v6_flow[fid]["basis"]
-        else:
-            code, basis = map_net_new_flow_cpc(name, ft, cat)
-            source = "b4_deterministic_cpc"
-            if basis.startswith("Fallback"):
-                fallback_flows.append({"id": fid, "name": name, "category": cat, "code": code})
-        assert code in cpc_chains, f"Invalid CPC code {code!r} for flow {fid}"
-        flow_decisions[fid] = {
-            "code": code,
-            "source": source,
-            "basis": basis,
-            "chain": cpc_chains[code],
-        }
-        flow_stats[source] += 1
+    flow_report = classify_flow_records(
+        [json.loads(f.read_text(encoding="utf-8")) for f in sorted((src_dir / "flows").glob("*.json"))],
+        v6_flow,
+        cpc_chains,
+    )
 
     _common.write_json_atomic(
         res_dir / "flow_classification_decisions.json",
-        {
-            "total_product_waste_flows": len(flow_decisions),
-            "stats": dict(flow_stats),
-            "fallback_count": len(fallback_flows),
-            "fallback_flows": fallback_flows,
-            "decisions": flow_decisions,
-        },
+        flow_report,
+    )
+    (res_dir / "flow_classification_review.md").write_text(
+        render_flow_classification_review(flow_report), encoding="utf-8"
     )
 
     # 3. Location normalization (all 97 locations)
@@ -453,15 +581,18 @@ def main() -> None:
     )
 
     print(
-        f"[B4c] DONE: procs={len(proc_decisions)} {dict(proc_stats)} | "
-        f"flows={len(flow_decisions)} {dict(flow_stats)} (fallback={len(fallback_flows)}) | "
+        f"[B4c] {flow_report['status']}: procs={len(proc_decisions)} {dict(proc_stats)} | "
+        f"flows={flow_report['resolved_count']}/{flow_report['total_product_waste_flows']} "
+        f"{flow_report['stats']} (manual_review={flow_report['manual_review_count']}) | "
         f"locs={len(loc_decisions)} {dict(loc_stats)}"
     )
-    if fallback_flows:
-        print("Fallback CUTOFF product flows to inspect:")
-        for row in fallback_flows[:25]:
-            print(" ", row["code"], "|", row["name"], "|", row["category"])
+    if flow_report["manual_review_count"]:
+        print("BLOCKED: review flow_classification_decisions.json manual_review_flows; no import continuation.")
+        for row in flow_report["manual_review_flows"]:
+            print(" ", row["id"], "|", row["name"], "|", row["reason"])
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
