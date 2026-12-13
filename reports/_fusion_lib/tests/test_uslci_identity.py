@@ -86,7 +86,7 @@ class IdentityTests(unittest.TestCase):
         for report in ({}, {"status": "completed_with_manual_review", "decisions": {}},
                        {"status": "completed", "manual_review_count": 1, "decisions": {}}):
             with self.assertRaises(ValueError):
-                materialize.checked_cpc_decisions(report)
+                materialize.checked_cpc_decisions(report, {})
 
     def test_deterministic_decision_requires_current_source_and_public_pool(self):
         src = {"flowType": "ELEMENTARY_FLOW", "cas": "143390-89-0", "name": "kresoxim methyl",
@@ -105,3 +105,13 @@ class IdentityTests(unittest.TestCase):
                 path.write_text(json.dumps(bad))
                 with self.assertRaises(ValueError):
                     materialize.load_ef_decisions(root, {"src": src})
+
+    def test_cpc_rejects_changed_source_even_when_id_and_count_are_identical(self):
+        import b4_classification_and_location as cpc
+        row = {"@id": "same", "name": "Cattle feed", "category": "farm", "flowType": "PRODUCT_FLOW"}
+        chain = [{"@level": "4", "@classId": "23319", "#text": "Prepared feed"}]
+        report = cpc.classify_flow_records([row], {}, {"23319": chain})
+        self.assertEqual(materialize.checked_cpc_decisions(report, {"same": row}), report["decisions"])
+        for change in ({"name": "Cattle"}, {"category": "other"}, {"flowType": "WASTE_FLOW"}):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "stale"):
+                materialize.checked_cpc_decisions(report, {"same": row | change})

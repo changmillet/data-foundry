@@ -41,6 +41,7 @@ for _p in (str(_SCRIPT_DIR), str(_REPORTS_DIR)):
 import _common  # noqa: E402
 from _fusion_lib import ef_guards  # noqa: E402
 from b4_ai_ef_matcher import review_key  # noqa: E402
+from b4_classification_and_location import cpc_source_digest  # noqa: E402
 from b4_elementary_flow_resolver import clean_cas, fp_dim_from_olca_flow, identity_conflict, reference_pool_key  # noqa: E402
 
 
@@ -791,11 +792,16 @@ def build_coproduct_tidas_process(
     return doc
 
 
-def checked_cpc_decisions(report: dict[str, Any]) -> dict[str, dict[str, Any]]:
+def checked_cpc_decisions(
+    report: dict[str, Any], sources: Mapping[str, dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    expected_ids = {fid for fid, rec in sources.items() if rec.get("flowType") in {"PRODUCT_FLOW", "WASTE_FLOW"}}
     if (
         report.get("status") != "completed" or report.get("manual_review_count") != 0
         or report.get("manual_review_flows") or not report.get("decisions")
-        or len(report["decisions"]) != report.get("total_product_waste_flows")
+        or report["decisions"].keys() != expected_ids
+        or len(expected_ids) != report.get("total_product_waste_flows")
+        or report.get("source_sha256") != cpc_source_digest(list(sources.values()))
     ):
         raise ValueError("CPC classification incomplete or stale, review the B4 roster before materialization")
     return report["decisions"]
@@ -904,7 +910,7 @@ def main() -> None:
 
     proc_cls = json.loads((res_dir / "process_classification_decisions.json").read_text(encoding="utf-8"))["decisions"]
     flow_report = json.loads((res_dir / "flow_classification_decisions.json").read_text(encoding="utf-8"))
-    flow_cls = checked_cpc_decisions(flow_report)
+    flow_cls = checked_cpc_decisions(flow_report, src_flows)
     loc_dec = json.loads((res_dir / "location_normalization_decisions.json").read_text(encoding="utf-8"))["decisions_by_id"]
     sup_dec = json.loads((res_dir / "support_convergence_decisions.json").read_text(encoding="utf-8"))
     pub_ef_desc = json.loads((res_dir / "public_ef_short_descriptions.json").read_text(encoding="utf-8"))

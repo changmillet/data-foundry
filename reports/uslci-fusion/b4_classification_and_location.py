@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections import Counter
 import gzip
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -307,6 +308,16 @@ def map_net_new_flow_cpc(name: str, flow_type: str, category: str) -> tuple[str,
     raise CpcManualReviewRequired("No product-specific CPC evidence; industry/category alone is insufficient")
 
 
+def cpc_source_digest(records: list[dict[str, Any]]) -> str:
+    """Freeze product and waste inputs independently of file traversal order."""
+    relevant = [r for r in records if r.get("flowType") in {"PRODUCT_FLOW", "WASTE_FLOW"}]
+    digest = hashlib.sha256()
+    for row in sorted(relevant, key=lambda r: str(r["@id"]).lower()):
+        digest.update(json.dumps(row, sort_keys=True, separators=(",", ":")).encode())
+        digest.update(b"\n")
+    return digest.hexdigest()
+
+
 def classify_flow_records(
     records: list[dict[str, Any]],
     verified_decisions: dict[str, dict[str, Any]],
@@ -358,6 +369,7 @@ def classify_flow_records(
     return {
         "status": "completed_with_manual_review" if manual_review else "completed",
         "total_product_waste_flows": total,
+        "source_sha256": cpc_source_digest(records),
         "resolved_count": len(decisions),
         "stats": dict(stats),
         "fallback_count": 0,
