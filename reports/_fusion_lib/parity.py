@@ -294,4 +294,3 @@ def solve(records: Sequence, flow_types: Mapping, factors: Factors, methods: Seq
     scores = solve_transposed(sparse.eye(n, format="csc") - a, (c @ b).T.toarray())
     return ReferenceResult(a, np.array([p[-1] for p in pivots]),
                            {mid: scores[:, i] for mid, i in positions.items()}, cutoffs)
-

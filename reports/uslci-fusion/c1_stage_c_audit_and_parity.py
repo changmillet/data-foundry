@@ -424,6 +424,18 @@ def audit_cpc_coverage(flow_rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def unresolved_summary(counts: Counter[tuple[str, str]]) -> dict[str, Any]:
+    """Count all missing reference occurrences independently of the bounded sample."""
+    return {
+        "unresolved_reference_count": sum(counts.values()),
+        "distinct_unresolved_targets": len({target for _, target in counts}),
+        "sample_unresolved": [
+            {"from": owner, "ref": target, "occurrences": count}
+            for (owner, target), count in counts.most_common(15)
+        ],
+    }
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--snap-subdir", default="snapshot_stage_c_09")
@@ -568,7 +580,7 @@ def main() -> None:
     d2_zh_flow = 0
     d2_rule_ver = Counter()
     d2_json_sync = Counter()
-    d7_unresolved = []
+    d7_unresolved: Counter[tuple[str, str]] = Counter()
 
     ref_type_map = {
         "contact data set": "contacts",
@@ -592,8 +604,7 @@ def main() -> None:
             rver = str(node.get("@version") or "")
             ttbl = ref_type_map.get(rt)
             if ttbl and (rid.lower(), rver) not in known_pairs.get(ttbl, set()):
-                if len(d7_unresolved) < 100:
-                    d7_unresolved.append({"from": f"{from_tbl}/{from_id}", "ref": f"{ttbl}/{rid.lower()}@{rver}"})
+                d7_unresolved[f"{from_tbl}/{from_id}", f"{ttbl}/{rid.lower()}@{rver}"] += 1
             sd = get_en(node.get("common:shortDescription"))
             if sd and UUID_RE.match(sd):
                 d2_raw_uuid_sd += 1
@@ -624,7 +635,7 @@ def main() -> None:
                 d2_sentinel_ts += 1
             if "tidasimport:" in raw_txt:
                 d2_tidasimport_leak += 1
-            scan_refs(doc, tbl, did)
+            scan_refs(doc, tbl, f"{did}@{ver}")
             if tbl == "processes":
                 bn = doc["processDataSet"]["processInformation"]["dataSetInformation"]["name"].get("baseName")
                 if has_zh(bn):
@@ -1003,8 +1014,7 @@ def main() -> None:
     # D7: Reference Closure & Orphan Hygiene
     # ============================================================
     d7 = {
-        "unresolved_reference_count": len(d7_unresolved),
-        "sample_unresolved": d7_unresolved[:15],
+        **unresolved_summary(d7_unresolved),
         "live_table_counts": {
             "processes_st0": sum(1 for r in proc_rows if r.get("state_code") == 0),
             "flows_st0": sum(1 for r in flow_rows if r.get("state_code") == 0),

@@ -112,4 +112,3 @@ class TestFrozenParity(unittest.TestCase):
         self.assertTrue(math.isclose(x[1, 0], 1))
         with self.assertRaises(ValueError):
             parity.solve_transposed(m, np.array([[1.0], [np.nan], [2.0]]))
-
