@@ -15,6 +15,7 @@ Per [`docs/capability-ownership-policy.md`](../../docs/capability-ownership-poli
 
 | Module | Responsibility |
 | --- | --- |
+| `parity.py` | Independent frozen supply and score comparison for implicit, single-pivot, cutoff graphs. Requires a Console adapter that ranks CH and RER in the same region. |
 | `env.py` | Auto-detects Foundry root, workspace root, and `$LCA_DATA_CONSOLE_ROOT`; parses `.env.main.local` without echoing secrets; fails closed on missing/invalid owner UUIDs (`require_owner_user_id`). |
 | `db.py` | Strictly read-only `ReadOnlyPool` wrapper importing from `$LCA_DATA_CONSOLE_ROOT` with graceful `close()`/`close_all()`, `collect_readonly_proof`, `verify_zero_owner_mutations`, and Postgres type-safe SQL helpers (`search_text_nonempty_sql` for `text[]` arrays and `json_eq_ordered_sql` for `jsonb = jsonb`). |
 | `snapshot.py` | Shared `ensure_list`, `get_lang_text`, `load_jsonl_gz`, `sha256_file`, `write_json_atomic`, `iter_tidas_refs`, and `REF_TYPE_TO_TABLE`. |
@@ -44,3 +45,19 @@ Run the offline unit test suite:
 ```bash
 uv run --project reports/_fusion_lib python -m unittest discover -s reports/_fusion_lib/tests -v
 ```
+
+
+## Frozen numerical comparisons
+
+BAFU P3, Round 2 and P6 and USLCI C1 use `parity.solve` for the offline
+reference. Match the provider flow revision and direction before routing by
+geography and positive annual volume. Preserve signed credits, tiny terms and
+the distinction between a stored reference quantity and one flow unit.
+Count unmatched supply residuals explicitly. The separate Console
+Hawkins–Simon diagnostic is a structural check on a nonnegative network.
+
+The BAFU static source selects prepared defaults by exact axis, method,
+alternative count and binary64 value. Each solve uses one sparse LU and
+higher-precision residual correction. These checks apply to implicit,
+single-reference frozen graphs only. They do not certify a live release,
+explicit provider hints, a different scope, or a scientific mapping.

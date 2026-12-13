@@ -52,15 +52,12 @@ import math
 import os
 from pathlib import Path
 import re
-import struct
 import sys
 import time
 from typing import Any
 import uuid
 
 import numpy as np
-from scipy import sparse
-from scipy.sparse.linalg import splu
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPORTS_DIR = SCRIPT_DIR.parent
@@ -85,7 +82,7 @@ for p in (str(SCRIPT_DIR), str(REPORTS_DIR), str(CONSOLE_ROOT / "workflows/datab
     if p not in sys.path:
         sys.path.insert(0, p)
 
-from _fusion_lib import ef_guards, verify  # noqa: E402
+from _fusion_lib import ef_guards, parity, verify  # noqa: E402
 
 try:
     import analyze_d4_d5_d6_matrix_lcia as d456  # noqa: E402
@@ -1317,20 +1314,10 @@ def build_cleaned_bafu_state() -> dict[str, Any]:
 
     # Load Platform LCIA nonregional_defaults + flow_factors.json.gz
     nonreg_defaults_data = json.loads((PLATFORM_LCIA_DIR / "nonregional_defaults.json").read_text(encoding="utf-8"))
-    nonreg_default_uuids: set[str] = set()
-    nonreg_default_cfs: dict[tuple[str, str], dict[str, float]] = defaultdict(dict)
-    for m in nonreg_defaults_data.get("methods") or []:
-        mid = str(m.get("method_id", "")).lower()
-        for alt in m.get("alternatives") or []:
-            fid = str(alt.get("flow_id", "")).lower()
-            d = str(alt.get("direction", "")).upper()
-            vbits = alt.get("value_bits")
-            if fid:
-                nonreg_default_uuids.add(fid)
-                if mid and d and vbits:
-                    val = struct.unpack(">d", bytes.fromhex(vbits))[0]
-                    nonreg_default_cfs[(fid, d)][mid] = float(val)
-
+    nonreg_default_uuids = {
+        alt["flow_id"].lower() for method in nonreg_defaults_data["methods"]
+        for alt in method["alternatives"]
+    }
     platform_ff = json.loads(gzip.open(PLATFORM_LCIA_DIR / "flow_factors.json.gz", "rt", encoding="utf-8").read())
     char_platform_pairs: set[tuple[str, str]] = set()
     char_platform_uuids: set[str] = set()
@@ -2070,7 +2057,7 @@ def build_cleaned_bafu_state() -> dict[str, Any]:
         "bafu_ugs": bafu_ugs,
         "pub_fp_ug": pub_fp_ug,
         "fp_ref_unit": fp_ref_unit,
-        "nonreg_default_cfs": nonreg_default_cfs,
+        "nonregional_defaults": nonreg_defaults_data,
         "platform_ff": platform_ff,
         "char_platform_pairs": char_platform_pairs,
         "char_ef31_uuids": char_ef31_uuids,
@@ -2113,16 +2100,15 @@ def build_cleaned_bafu_state() -> dict[str, Any]:
     }
 
 
-def worker_context(processes: dict, factors: dict, cache: dict) -> dict[str, str]:
+def worker_context(processes: dict, factors: parity.Factors) -> dict[str, str]:
     methods = json.loads((PLATFORM_LCIA_DIR / "list.json").read_text(encoding="utf-8"))["files"]
     versions = [m["version"] for m in methods if m["id"] == CLIMATE_METHOD_ID]
     return verify.solver_context(
         {uid: (row["version"], row["json_ordered"]) for uid, row in processes.items()},
         CLIMATE_METHOD_ID, versions[0] if len(versions) == 1 else "",
         "process_quantitative_reference",
-        sorted((fid, (cache.get(f"{fid}:{direction}") or {}).get("@version", ""), direction,
-                values[CLIMATE_METHOD_ID])
-               for (fid, direction), values in factors.items() if CLIMATE_METHOD_ID in values),
+        sorted((*axis, values[CLIMATE_METHOD_ID]) for axis, values in factors.items()
+               if values.get(CLIMATE_METHOD_ID, 0.0) != 0.0),
     )
 
 
@@ -2152,9 +2138,12 @@ def main(argv: list[str] | None = None) -> int:
     bafu_ugs = st["bafu_ugs"]
     pub_fp_ug = st["pub_fp_ug"]
     fp_ref_unit = st["fp_ref_unit"]
-    nonreg_default_cfs = st["nonreg_default_cfs"]
+    ef31_id_to_label = {mid: col[0] for mid, col in d456.EF31_METHOD_TO_BENCH_COL.items()}
+    ef31_id_to_benchcol = {mid: col[1] for mid, col in d456.EF31_METHOD_TO_BENCH_COL.items()}
+    cache_axes = {(e["@refObjectId"].lower(), e["@version"], e["exchangeDirection"].upper())
+                  for e in platform_ff.values()}
+    cf_lookup = parity.static_factors(platform_ff, st["nonregional_defaults"], list(ef31_id_to_label))
     platform_ff = st["platform_ff"]
-    char_platform_pairs = st["char_platform_pairs"]
     char_ef31_uuids = st["char_ef31_uuids"]
     pub_ef_by_id = st["pub_ef_by_id"]
     ef_ids = st["ef_ids"]
@@ -2187,7 +2176,7 @@ def main(argv: list[str] | None = None) -> int:
     # -------------------------------------------------------------------------
     # STEP F: FULL-GRAPH SIM-ALL VERIFICATION SUITE
     # -------------------------------------------------------------------------
-    print("\n[SIM-ALL] 1/5 Running validate_matrix_readiness (exact worker semantics)...")
+    print("\n[SIM-ALL] 1/5 Running Console structural readiness checks...")
     flow_types_all: dict[str, str] = {}
     for fid, frow in cleaned_flows.items():
         ft = frow["json_ordered"]["flowDataSet"].get("modellingAndValidation", {}).get("LCIMethod", {}).get("typeOfDataSet", "")
@@ -2197,65 +2186,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # Build worker-exact sparse matrix & validate_matrix_readiness
     proc_list = sorted(cleaned_procs.keys())
-    proc_idx = {uid: i for i, uid in enumerate(proc_list)}
     n_p = len(proc_list)
-
-    # First index providers per product flow (with geography) for exact worker routing
-    flow_providers: dict[str, list[tuple[int, str, float]]] = defaultdict(list)
-    proc_qref_info: dict[str, tuple[str, float, str, str]] = {}  # uid -> (qref_fid, qref_amt, proc_loc, qref_unit)
-    vmr_processes: list[dict[str, Any]] = []
-
-    for i, uid in enumerate(proc_list):
-        prow = cleaned_procs[uid]
-        pds = prow["json_ordered"]["processDataSet"]
-        pinfo = pds["processInformation"]
-        qref_iid = str(pinfo["quantitativeReference"]["referenceToReferenceFlow"])
-        proc_loc = str(
-            (pinfo.get("geography") or {})
-            .get("locationOfOperationSupplyOrProduction", {})
-            .get("@location", "")
-        ).strip()
-        exs = ensure_list(pds["exchanges"]["exchange"])
-        qref_fid, qref_amt, qref_dir = "", 0.0, ""
-        ex_items_vmr = []
-        for ex in exs:
-            iid = str(ex.get("@dataSetInternalID"))
-            fid = str(ex["referenceToFlowDataSet"]["@refObjectId"]).lower()
-            d = str(ex.get("exchangeDirection") or "")
-            amt = float(ex.get("meanAmount") or 0.0)
-            ft = flow_types_all.get(fid, "Product flow")
-            ex_loc = str(ex.get("location") or "").strip()
-            if iid == qref_iid:
-                qref_fid, qref_amt, qref_dir = fid, amt, d
-                fp_id = get_flow_ref_fp_id(cleaned_flows[fid]["json_ordered"]) if fid in cleaned_flows else ""
-                proc_qref_info[uid] = (fid, amt, proc_loc, fp_ref_unit.get(fp_id, "?"))
-                if amt > 0:
-                    flow_providers[fid].append((i, proc_loc, amt))
-            ex_items_vmr.append(
-                {
-                    "iid": iid,
-                    "flow_id": fid,
-                    "flow_type": ft,
-                    "direction": d,
-                    "amount": amt,
-                    "location": ex_loc,
-                    "is_qref": iid == qref_iid,
-                }
-            )
-        vmr_processes.append(
-            {
-                "id": uid,
-                "version": prow["version"],
-                "name": get_en(pinfo["dataSetInformation"]["name"].get("baseName")),
-                "location": proc_loc,
-                "qref_iid": qref_iid,
-                "qref_flow_id": qref_fid,
-                "qref_direction": qref_dir,
-                "qref_amount": qref_amt,
-                "exchanges": ex_items_vmr,
-            }
-        )
-
     vmr_records = [
         vmr.ProcessRecord(
             process_id=uid,
@@ -2362,13 +2293,14 @@ def main(argv: list[str] | None = None) -> int:
             ft = flow_types_all.get(fid, "")
             if ft == "Elementary flow":
                 d = str(ex.get("exchangeDirection") or "").upper()
-                amt = float(ex.get("meanAmount") or 0.0)
+                amt = parity.effective_amount(ex)
                 if fid in pub_ef_by_id:
                     ef_pub_instances += 1
                     if amt != 0.0:
-                        if (fid, d) in char_platform_pairs:
+                        axis = (fid, ex["referenceToFlowDataSet"]["@version"], d)
+                        if axis in cache_axes:
                             ef_char_platform_instances += 1
-                        if fid in char_ef31_uuids and (fid, d) in char_platform_pairs:
+                        if any(cf_lookup.get(axis, {}).values()):
                             ef_char_ef31_instances += 1
                 else:
                     ef_priv_instances += 1
@@ -2392,84 +2324,9 @@ def main(argv: list[str] | None = None) -> int:
 
     # 4/5 & 5/5: Full 16-Category EF 3.1 Cradle-to-Gate LCIA Benchmark vs BAFU 2025 Official XLSX!
     print("[SIM-ALL] 4/5 Solving full 11,947-process sparse LU technosphere & computing all 16 EF 3.1 categories...")
-    # Assemble exact A matrix (worker provider_geography_tier_rank + split_by_process_volume)
-    rows_a: list[int] = []
-    cols_a: list[int] = []
-    vals_a: list[float] = []
-    qref_amts = np.zeros(n_p, dtype=np.float64)
+    replay = parity.solve(vmr_records, flow_types_all, cf_lookup, list(ef31_id_to_label), vmr)
+    qref_amts = replay.reference_amounts
 
-    for j, uid in enumerate(proc_list):
-        p = vmr_processes[j]
-        qref_amt = p["qref_amount"]
-        qref_amts[j] = qref_amt
-        for e in p["exchanges"]:
-            if e["is_qref"] or e["flow_type"] == "Elementary flow":
-                continue
-            amt = e["amount"]
-            if amt == 0.0:
-                continue
-            # Technosphere input (+amt/qref_amt) or non-QRef product output (-amt/qref_amt)
-            sign = 1.0 if e["direction"].lower() == "input" else -1.0
-            provs = flow_providers.get(e["flow_id"])
-            if not provs:
-                continue
-            # Worker geography routing
-            req_loc = e["location"] or p["location"]
-            ranked = [
-                (vmr.provider_geography_tier_rank(req_loc, ploc), pidx, pqref)
-                for pidx, ploc, pqref in provs
-            ]
-            best_rank = min(r[0] for r in ranked)
-            selected = [(pidx, pqref) for rnk, pidx, pqref in ranked if rnk == best_rank]
-            share = 1.0 / len(selected)
-            for pidx, _ in selected:
-                rows_a.append(pidx)
-                cols_a.append(j)
-                vals_a.append(sign * (amt / qref_amt) * share)
-
-    A_mat = sparse.csc_matrix((vals_a, (rows_a, cols_a)), shape=(n_p, n_p))
-    M_mat = sparse.eye(n_p, format="csc") - A_mat
-    lu = splu(M_mat.tocsc())
-    lu_T = splu(M_mat.T.tocsc())
-
-    # Assemble direct emission matrix per EF 3.1 method (direct_b[method_id, j] = sum_k (e_kj / qref_j) * cf_k)
-    ef31_id_to_label = {mid: col[0] for mid, col in d456.EF31_METHOD_TO_BENCH_COL.items()}
-    ef31_id_to_benchcol = {mid: col[1] for mid, col in d456.EF31_METHOD_TO_BENCH_COL.items()}
-
-    # Build fast lookup: (fid, DIR) -> {method_id: float_cf}, overlaying exact global nonregional_defaults.json!
-    cf_lookup: dict[tuple[str, str], dict[str, float]] = {}
-    for k, entry in platform_ff.items():
-        fid, d = k.split(":")
-        m_map = {}
-        for fac in entry.get("factor") or []:
-            mk = str(fac.get("key", "")).lower()
-            if mk in ef31_id_to_label:
-                fv = float(fac.get("value") or 0.0)
-                if fv != 0.0:
-                    m_map[mk] = fv
-        if m_map:
-            cf_lookup[(fid.lower(), d.upper())] = m_map
-    for (fid, d), m_overrides in nonreg_default_cfs.items():
-        bucket = cf_lookup.setdefault((fid, d), {})
-        for mk, fv in m_overrides.items():
-            if mk in ef31_id_to_label:
-                bucket[mk] = fv
-
-    direct_impacts: dict[str, np.ndarray] = {mid: np.zeros(n_p, dtype=np.float64) for mid in ef31_id_to_label}
-    for j, uid in enumerate(proc_list):
-        p = vmr_processes[j]
-        qref_amt = p["qref_amount"]
-        for e in p["exchanges"]:
-            if e["flow_type"] != "Elementary flow" or e["amount"] == 0.0:
-                continue
-            m_map = cf_lookup.get((e["flow_id"], e["direction"].upper()))
-            if not m_map:
-                continue
-            unit_em = e["amount"] / qref_amt
-            for mk, fv in m_map.items():
-                direct_impacts[mk][j] += unit_em * fv
-
-    # Solve cradle-to-gate impact per 1 DB ref unit: h_m = (M^T)^(-1) * direct_impacts[m]
     # And impact per 1 PROCESS QRef (which equals 1 BAFU 2026 source unit, e.g., 1 kWh = 3.6 MJ, 1 km = 1000 m, 1 ha = 10000 m2, 1 hr = 1 h!)
     # = h_m[j] * qref_amts[j]!
     # Wait: verify! If a process produces QRef = 3.6 MJ (= 1 kWh), then:
@@ -2490,7 +2347,7 @@ def main(argv: list[str] | None = None) -> int:
 
     for mid, cname in sorted(ef31_id_to_label.items(), key=lambda x: x[1]):
         bcol = ef31_id_to_benchcol[mid]
-        h_per_db_unit = lu_T.solve(direct_impacts[mid])
+        h_per_db_unit = replay.scores[mid]
         h_per_qref = h_per_db_unit * qref_amts
 
         ratios_unchanged: list[float] = []
@@ -2521,7 +2378,7 @@ def main(argv: list[str] | None = None) -> int:
             if mid == cc_mid:
                 rec = {
                     "process_id": uid,
-                    "process_name": vmr_processes[j]["name"],
+                    "process_name": get_en(cleaned_procs[uid]["json_ordered"]["processDataSet"]["processInformation"]["dataSetInformation"]["name"].get("baseName")),
                     "benchmark_value": bval,
                     "calculated_value": calc_per_1_src_unit,
                     "benchmark_unit": str(brow.get("Unit") or "").strip(),
@@ -2624,7 +2481,7 @@ def main(argv: list[str] | None = None) -> int:
         st.get("pub_ef_st100_rows") or [],
         st.get("pub_proc_st100_rows") or [],
     )
-    context = worker_context(cleaned_procs, cf_lookup, platform_ff)
+    context = worker_context(cleaned_procs, cf_lookup)
     worker_cc_scores = (
         verify.load_worker_scores(args.worker_parity_file, expected_context=context) if args.worker_parity_file else None
     )
@@ -2769,6 +2626,7 @@ def main(argv: list[str] | None = None) -> int:
                 "unresolved_process_flow_refs": unres_proc_flows,
                 "unresolved_flow_fp_refs": unres_flow_fps,
             },
+            "unmatched_supply_residuals": replay.cutoffs,
             "ef31_16_category_benchmark": sim_all_ef31_summary,
             "climate_change_by_bench_unit": cc_unit_summary,
             "a_to_hr_87_qref_verification": {

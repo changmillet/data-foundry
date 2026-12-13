@@ -31,7 +31,6 @@ import json
 import os
 from pathlib import Path
 import re
-import struct
 import sys
 import time
 from typing import Any
@@ -41,8 +40,6 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 import psycopg
-from scipy import sparse
-from scipy.sparse.linalg import splu
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 FOUNDRY_ROOT = SCRIPT_DIR.parents[1]
@@ -66,6 +63,7 @@ for p in (str(SCRIPT_DIR), str(CONSOLE_ROOT / "workflows/database-change/contrac
 
 import analyze_d4_d5_d6_matrix_lcia as d456  # noqa: E402
 import p3_design_and_sim_all as p3  # noqa: E402
+from _fusion_lib import parity  # noqa: E402
 import validate_decision_manifest as vdm  # noqa: E402
 import validate_matrix_readiness as vmr  # noqa: E402
 import validate_tidas_documents as vtd  # noqa: E402
@@ -429,39 +427,12 @@ def run_live_gates(snap: dict[str, Any]) -> dict[str, Any]:
             pub_ef_ids.add(json.loads(line)["id"].lower())
 
     nonreg_defaults_data = json.loads((PLATFORM_LCIA_DIR / "nonregional_defaults.json").read_text(encoding="utf-8"))
-    nonreg_default_cfs: dict[tuple[str, str], dict[str, float]] = defaultdict(dict)
-    for m in nonreg_defaults_data.get("methods") or []:
-        mid = str(m.get("method_id", "")).lower()
-        for alt in m.get("alternatives") or []:
-            fid = str(alt.get("flow_id", "")).lower()
-            d = str(alt.get("direction", "")).upper()
-            vbits = alt.get("value_bits")
-            if fid and mid and d and vbits:
-                nonreg_default_cfs[(fid, d)][mid] = float(struct.unpack(">d", bytes.fromhex(vbits))[0])
-
     platform_ff = json.loads(gzip.open(PLATFORM_LCIA_DIR / "flow_factors.json.gz", "rt", encoding="utf-8").read())
-    char_platform_pairs: set[tuple[str, str]] = set()
     ef31_id_to_label = {mid: col[0] for mid, col in d456.EF31_METHOD_TO_BENCH_COL.items()}
     ef31_id_to_benchcol = {mid: col[1] for mid, col in d456.EF31_METHOD_TO_BENCH_COL.items()}
-    cf_lookup: dict[tuple[str, str], dict[str, float]] = {}
-    for k, entry in platform_ff.items():
-        fid, d = k.split(":")
-        fidl, du = fid.lower(), d.upper()
-        char_platform_pairs.add((fidl, du))
-        m_map = {}
-        for fac in entry.get("factor") or []:
-            mk = str(fac.get("key", "")).lower()
-            if mk in ef31_id_to_label:
-                fv = float(fac.get("value") or 0.0)
-                if fv != 0.0:
-                    m_map[mk] = fv
-        if m_map:
-            cf_lookup[(fidl, du)] = m_map
-    for (fid, d), m_overrides in nonreg_default_cfs.items():
-        bucket = cf_lookup.setdefault((fid, d), {})
-        for mk, fv in m_overrides.items():
-            if mk in ef31_id_to_label:
-                bucket[mk] = fv
+    cache_axes = {(e["@refObjectId"].lower(), e["@version"], e["exchangeDirection"].upper())
+                  for e in platform_ff.values()}
+    cf_lookup = parity.static_factors(platform_ff, nonreg_defaults_data, list(ef31_id_to_label))
 
     proc_list = sorted(live_procs.keys())
     n_p = len(proc_list)
@@ -548,8 +519,6 @@ def run_live_gates(snap: dict[str, Any]) -> dict[str, Any]:
     proc_zh_count = proc_de_syn_count = 0
     steel_ref_ok = 0
 
-    flow_providers: dict[str, list[tuple[int, str, float]]] = defaultdict(list)
-    vmr_procs_meta: list[dict[str, Any]] = []
 
     for i, uid in enumerate(proc_list):
         pds = live_procs[uid]["json_ordered"]["processDataSet"]
@@ -581,33 +550,21 @@ def run_live_gates(snap: dict[str, Any]) -> dict[str, Any]:
                 if uid in ("1883bda0-ecf3-34bd-b95b-a7d55e2d5c70", "b38bbde0-a4b0-347f-8136-ce520abfa557") and sid == "64d973ef-4094-5f0a-9490-739bc8e46b80":
                     steel_ref_ok += 1
 
-        qref_iid = str(pinfo["quantitativeReference"]["referenceToReferenceFlow"])
-        proc_loc = str((pinfo.get("geography") or {}).get("locationOfOperationSupplyOrProduction", {}).get("@location", "")).strip()
         exs = p3.ensure_list(pds["exchanges"]["exchange"])
-        qref_amt = 0.0
-        ex_list = []
         for ex in exs:
-            iid = str(ex.get("@dataSetInternalID"))
             fid = str(ex["referenceToFlowDataSet"]["@refObjectId"]).lower()
             d = str(ex.get("exchangeDirection") or "")
-            amt = float(ex.get("meanAmount") or 0.0)
+            amt = parity.effective_amount(ex)
             ft = flow_types_all.get(fid, "Product flow")
-            ex_loc = str(ex.get("location") or "").strip()
             if fid not in known_flows:
                 unres_proc_flows += 1
             if ft == "Elementary flow":
                 if fid in pub_ef_ids:
                     ef_pub_ex += 1
-                    if amt != 0.0 and (fid, d.upper()) in char_platform_pairs:
+                    if amt != 0.0 and (fid, ex["referenceToFlowDataSet"]["@version"], d.upper()) in cache_axes:
                         ef_cf_hit += 1
                 else:
                     ef_priv_ex += 1
-            if iid == qref_iid:
-                qref_amt = amt
-                if amt > 0:
-                    flow_providers[fid].append((i, proc_loc, amt))
-            ex_list.append({"iid": iid, "flow_id": fid, "flow_type": ft, "direction": d, "amount": amt, "location": ex_loc, "is_qref": iid == qref_iid})
-        vmr_procs_meta.append({"id": uid, "location": proc_loc, "qref_amount": qref_amt, "exchanges": ex_list})
 
     for fid, frow in live_flows.items():
         if p3.get_flow_ref_fp_id(frow["json_ordered"]) not in known_fps:
@@ -624,48 +581,8 @@ def run_live_gates(snap: dict[str, Any]) -> dict[str, Any]:
 
     # Gate 5: Live 16-Category EF 3.1 Cradle-to-Gate Benchmark
     print("[P6][Gate 5/6] Solving LIVE 11,947-process sparse LU & computing 16 EF 3.1 categories vs BAFU 2025 benchmark...")
-    rows_a: list[int] = []
-    cols_a: list[int] = []
-    vals_a: list[float] = []
-    qref_amts = np.zeros(n_p, dtype=np.float64)
-    for j, uid in enumerate(proc_list):
-        p = vmr_procs_meta[j]
-        qref_amt = p["qref_amount"]
-        qref_amts[j] = qref_amt
-        for e in p["exchanges"]:
-            if e["is_qref"] or e["flow_type"] == "Elementary flow" or e["amount"] == 0.0:
-                continue
-            sign = 1.0 if e["direction"].lower() == "input" else -1.0
-            provs = flow_providers.get(e["flow_id"])
-            if not provs:
-                continue
-            req_loc = e["location"] or p["location"]
-            ranked = [(vmr.provider_geography_tier_rank(req_loc, ploc), pidx) for pidx, ploc, _ in provs]
-            best_rank = min(r[0] for r in ranked)
-            selected = [pidx for rnk, pidx in ranked if rnk == best_rank]
-            share = 1.0 / len(selected)
-            for pidx in selected:
-                rows_a.append(pidx)
-                cols_a.append(j)
-                vals_a.append(sign * (e["amount"] / qref_amt) * share)
-
-    A_mat = sparse.csc_matrix((vals_a, (rows_a, cols_a)), shape=(n_p, n_p))
-    M_mat = sparse.eye(n_p, format="csc") - A_mat
-    lu_T = splu(M_mat.T.tocsc())
-
-    direct_impacts = {mid: np.zeros(n_p, dtype=np.float64) for mid in ef31_id_to_label}
-    for j in range(n_p):
-        p = vmr_procs_meta[j]
-        qref_amt = p["qref_amount"]
-        for e in p["exchanges"]:
-            if e["flow_type"] != "Elementary flow" or e["amount"] == 0.0:
-                continue
-            m_map = cf_lookup.get((e["flow_id"], e["direction"].upper()))
-            if not m_map:
-                continue
-            unit_em = e["amount"] / qref_amt
-            for mk, fv in m_map.items():
-                direct_impacts[mk][j] += unit_em * fv
+    replay = parity.solve(vmr_records, flow_types_all, cf_lookup, list(ef31_id_to_label), vmr)
+    qref_amts = replay.reference_amounts
 
     src2026: dict[str, dict[str, Any]] = {}
     with gzip.open(WS_OUT / "source_2026_index.jsonl.gz", "rt", encoding="utf-8") as fh:
@@ -685,7 +602,7 @@ def run_live_gates(snap: dict[str, Any]) -> dict[str, Any]:
 
     for mid, cname in sorted(ef31_id_to_label.items(), key=lambda x: x[1]):
         bcol = ef31_id_to_benchcol[mid]
-        h_qref = lu_T.solve(direct_impacts[mid]) * qref_amts
+        h_qref = replay.scores[mid] * qref_amts
         ratios_u: list[float] = []
         for j, uid in enumerate(proc_list):
             if mid == cc_mid:
@@ -749,6 +666,7 @@ def run_live_gates(snap: dict[str, Any]) -> dict[str, Any]:
     a_arr = np.array(a_to_hr, dtype=np.float64)
 
     return {
+        "unmatched_supply_residuals": replay.cutoffs,
         "gate1_matrix_readiness": {
             "status": vmr_res["status"],
             "blocking_count": vmr_res["blocking_count"],

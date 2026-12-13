@@ -1,4 +1,5 @@
 """Offline checks for measured solver parity and review coverage."""
+from collections import Counter
 import json
 from pathlib import Path
 import sys
@@ -16,6 +17,15 @@ import zh_p3b_semantic_qa_deepseek as translation
 
 
 class FusionEvidenceTests(unittest.TestCase):
+    def test_unresolved_total_is_independent_of_sample_bound(self):
+        counts = Counter({(f"source-{i}", "contact"): 1 for i in range(130)})
+        counts["source-0", "contact"] += 2
+        result = stage_c.unresolved_summary(counts)
+        self.assertEqual(result["unresolved_reference_count"], 132)
+        self.assertEqual(result["distinct_unresolved_targets"], 1)
+        self.assertEqual(len(result["sample_unresolved"]), 15)
+        self.assertEqual(result["sample_unresolved"][0]["occurrences"], 3)
+
     def stage(self, worker=None, **overrides):
         args = dict(
             process_rows=[], flow_types_by_id={}, characterized_flow_ids=set(),
