@@ -22,6 +22,7 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 import gzip
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -97,32 +98,28 @@ def call_deepseek_harness_json(
     raise RuntimeError(f"DeepSeek Harness QA call failed after {max_attempts} attempts: {last_err}")
 
 
-def main() -> int:
-    t0 = time.monotonic()
-    zh_dir = _common.resolve_workspace_dir("zh_localization")
-    asm_dir = zh_dir / "assembled"
-    qa_dir = zh_dir / "qa"
-    qa_dir.mkdir(parents=True, exist_ok=True)
-
-    dsh_bin = DEFAULT_DSH_BIN
-    if not Path(dsh_bin).is_file():
-        raise RuntimeError(f"DeepSeek Harness CLI not found: {dsh_bin}")
-    desktop_patch = Path.home() / ".dsh/profiles/desktop/cordis.patch.yml"
-    if not desktop_patch.is_file():
-        raise RuntimeError(f"DeepSeek Harness desktop patch missing: {desktop_patch}")
-
-    overlay_patch = qa_dir / "dsh_qa_overlay.yml"
-    overlay_patch.write_text(
-        "- id: credentials\n"
-        "  disabled: false\n"
-        "- id: agent-default-model\n"
-        "  config:\n"
-        "    provider: tiangong-gpustack\n"
-        "    model: deepseek-v41\n"
-        "    reasoningEffort: off\n",
-        encoding="utf-8",
+def review_targets(cards: list[dict[str, Any]], reviews: list[dict[str, Any]]) -> dict[str, Any]:
+    """Keep advisory quality targets separate from the zero-defect requirement."""
+    targets = {"naturalness": 4.5, "accuracy": 4.6}
+    expected = {(c["kind"], c["id"]) for c in cards}
+    complete = (
+        bool(cards) and len(reviews) == len(cards) == len(expected)
+        and all(
+            isinstance(row, dict)
+            and row.get("verdict") in ("PASS", "MINOR_POLISH", "DEFECT")
+            and all(type(row.get(k)) in (int, float) and 1 <= row[k] <= 5 for k in targets)
+            for row in reviews
+        )
+        and {(row.get("kind"), row.get("id")) for row in reviews} == expected
     )
+    if not complete:
+        return {"status": "INCOMPLETE", "targets": targets}
+    below = [key for key, minimum in targets.items() if sum(r[key] for r in reviews) / len(reviews) < minimum]
+    return {"status": "BELOW_TARGET" if below else "PASS", "targets": targets, "below_target": below}
 
+
+def sample_cards(zh_dir: Path) -> list[dict[str, Any]]:
+    asm_dir = zh_dir / "assembled"
     rng = random.Random(20261206)
     procs = load_gz(asm_dir / "processes_zh.jsonl.gz")
     flows = load_gz(asm_dir / "flows_zh.jsonl.gz")
@@ -248,15 +245,75 @@ def main() -> int:
         dsi = ug["json_ordered"]["unitGroupDataSet"]["unitGroupInformation"]["dataSetInformation"]
         cards.append({"kind": "unitgroup", "id": ug["id"], "name": lang_pair(dsi.get("common:name"))})
 
+    return cards
+
+
+def sample_digest(cards: list[dict[str, Any]]) -> str:
+    return hashlib.sha256(json.dumps(cards, sort_keys=True).encode()).hexdigest()
+
+
+def assembled_digest(zh_dir: Path) -> str:
+    tables = ("processes", "flows", "sources", "contacts", "flowproperties", "unitgroups")
+    paths = [zh_dir / "assembled" / f"{table}_zh.jsonl.gz" for table in tables]
+    paths.append(zh_dir / "profile/process_flow_pairing.json")
+    digests = hashlib.sha256()
+    for path in paths:
+        with path.open("rb") as fh:
+            digests.update(hashlib.file_digest(fh, "sha256").digest())
+    return digests.hexdigest()
+
+
+def review_current(report: dict[str, Any], cards: list[dict[str, Any]], assembled_hash: str) -> bool:
+    rows = report.get("reviews") or []
+    if not isinstance(rows, list) or len(rows) != 100 or len(cards) != 100:
+        return False
+    quality = review_targets(cards, rows)
+    return (
+        report.get("sample_sha256") == sample_digest(cards)
+        and report.get("assembled_sha256") == assembled_hash
+        and report.get("sample_size") == report.get("reviewed_count") == 100
+        and report.get("quality_targets") == quality and quality["status"] != "INCOMPLETE"
+        and report.get("defect_count") == 0 and not any(row["verdict"] == "DEFECT" for row in rows)
+    )
+
+
+def main() -> int:
+    t0 = time.monotonic()
+    zh_dir = _common.resolve_workspace_dir("zh_localization")
+    qa_dir = zh_dir / "qa"
+    qa_dir.mkdir(parents=True, exist_ok=True)
+
+    dsh_bin = DEFAULT_DSH_BIN
+    if not Path(dsh_bin).is_file():
+        raise RuntimeError(f"DeepSeek Harness CLI not found: {dsh_bin}")
+    desktop_patch = Path.home() / ".dsh/profiles/desktop/cordis.patch.yml"
+    if not desktop_patch.is_file():
+        raise RuntimeError(f"DeepSeek Harness desktop patch missing: {desktop_patch}")
+
+    overlay_patch = qa_dir / "dsh_qa_overlay.yml"
+    overlay_patch.write_text(
+        "- id: credentials\n"
+        "  disabled: false\n"
+        "- id: agent-default-model\n"
+        "  config:\n"
+        "    provider: tiangong-gpustack\n"
+        "    model: deepseek-v41\n"
+        "    reasoningEffort: off\n",
+        encoding="utf-8",
+    )
+
+    assembled_hash = assembled_digest(zh_dir)
+    cards = sample_cards(zh_dir)
     batches = [cards[i : i + 5] for i in range(0, len(cards), 5)]
-    ckpt_path = qa_dir / "p3b_batch_cache.json"
+    sample_hash = sample_digest(cards)
+    ckpt_path = qa_dir / f"p3b_batch_cache_{sample_hash}.json"
     batch_cache: dict[str, list[dict[str, Any]]] = (
         json.loads(ckpt_path.read_text(encoding="utf-8")) if ckpt_path.is_file() else {}
     )
     reviews: list[dict[str, Any]] = []
 
     def review_batch(bidx: int, batch: list[dict[str, Any]]) -> tuple[int, list[dict[str, Any]]]:
-        if str(bidx) in batch_cache and len(batch_cache[str(bidx)]) == len(batch):
+        if str(bidx) in batch_cache and review_targets(batch, batch_cache[str(bidx)])["status"] != "INCOMPLETE":
             return bidx, batch_cache[str(bidx)]
         tb = time.monotonic()
         prompt = (
@@ -277,6 +334,8 @@ def main() -> int:
             timeout_s=180,
         )
         out = obj.get("reviews") or []
+        if not isinstance(out, list) or any(not isinstance(row, dict) for row in out):
+            raise ValueError("Malformed semantic review batch")
         for r in out:
             if isinstance(r, dict):
                 r["reviewer_engine"] = "deepseek-harness:deepseek-v41"
@@ -305,7 +364,11 @@ def main() -> int:
         if v == "DEFECT":
             defects.append(r)
 
+    quality = review_targets(cards, reviews)
     report = {
+        "quality_targets": quality,
+        "sample_sha256": sample_hash,
+        "assembled_sha256": assembled_hash,
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "reviewer_engine": "deepseek-harness:tiangong-gpustack/deepseek-v41",
         "sample_size": len(cards),
@@ -322,10 +385,10 @@ def main() -> int:
     print(
         f"[P3B DeepSeek Semantic QA] reviewed={len(reviews)}/{len(cards)} | verdicts={dict(verdicts)} | "
         f"avg_naturalness={report['avg_naturalness_1_to_5']}/5 | avg_accuracy={report['avg_accuracy_1_to_5']}/5 | "
-        f"defects={len(defects)} in {report['elapsed_s']}s",
+        f"targets={quality['status']} defects={len(defects)} in {report['elapsed_s']}s",
         flush=True,
     )
-    return 0 if len(defects) == 0 else 1
+    return 0 if not defects and len(cards) == 100 and quality["status"] != "INCOMPLETE" else 1
 
 
 if __name__ == "__main__":

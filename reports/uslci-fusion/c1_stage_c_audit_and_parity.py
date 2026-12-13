@@ -34,9 +34,11 @@ _REPORTS_DIR = str(Path(__file__).resolve().parent.parent)
 if _REPORTS_DIR not in sys.path:
     sys.path.insert(0, _REPORTS_DIR)
 import _common  # noqa: E402
+from b4_classification_and_location import CpcManualReviewRequired, product_evidence_cpc  # noqa: E402
 from _fusion_lib import verify as fusion_verify  # noqa: E402
 
 
+CLIMATE_METHOD_ID = "6209b35f-9447-40b5-b68c-a1099e3674a0"
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 
 
@@ -139,7 +141,7 @@ def extract_ef31_gwp_cfs_versioned_directional(
         factors = as_list(((lds.get("characterisationFactors") or {}).get("factor")))
         is_ef31_gwp = (
             mname.strip().lower() == "climate change"
-            or mid in {"6209b35f-9447-40b5-b68c-a1099e3674a0", "6209b35f-515b-4265-8d5c-307a213d546d"}
+            or mid in {CLIMATE_METHOD_ID, "6209b35f-515b-4265-8d5c-307a213d546d"}
             or (
                 ("ef 3.1" in mname.lower() or "ef v3.1" in mname.lower())
                 and "climate change" in mname.lower()
@@ -207,22 +209,6 @@ def _load_optional_attribution_map(path: str | None) -> dict[str, dict[str, Any]
     if isinstance(raw, dict):
         return {str(k).strip().lower(): v for k, v in raw.items() if isinstance(v, dict)}
     return {}
-
-
-def _load_optional_worker_scores(path: str | None) -> dict[str, float] | None:
-    if not path:
-        return None
-    raw = json.loads(Path(path).read_text(encoding="utf-8"))
-    if isinstance(raw, dict):
-        scores = raw.get("scores") if isinstance(raw.get("scores"), dict) else raw
-        return {str(k).strip().lower(): float(v) for k, v in scores.items() if isinstance(v, (int, float))}
-    if isinstance(raw, list):
-        out: dict[str, float] = {}
-        for item in raw:
-            if isinstance(item, dict) and item.get("process_id") is not None and item.get("value") is not None:
-                out[str(item["process_id"]).strip().lower()] = float(item["value"])
-        return out
-    return None
 
 
 def _resolve_tidas_ref_unit_by_flow(
@@ -362,7 +348,7 @@ def evaluate_stage_c_qa_redlines(
         benchmark_records,
         threshold_pct=10.0,
         attributions=attributions,
-        require_nonempty=bool(benchmark_records),
+        require_nonempty=True,
     )
     stale_by_table: dict[str, Any] = {}
     stale_ok = True
@@ -378,17 +364,16 @@ def evaluate_stage_c_qa_redlines(
         worker_scores,
         require_worker_scores=require_worker_parity,
     )
-    parity_ok = worker_parity["status"] in ("PASS", "SKIPPED_NO_WORKER_SCORES")
-    overall_pass = (
+    checks_pass = (
         dual_ef["status"] == "PASS"
         and neg_tech["status"] == "PASS"
         and zero_and_unit["status"] == "PASS"
         and dev_gate["status"] == "PASS"
         and stale_ok
-        and parity_ok
     )
+    status = worker_parity["status"] if checks_pass else "FAIL"
     return {
-        "status": "PASS" if overall_pass else "FAIL",
+        "status": "INCOMPLETE" if status == "SKIPPED_NO_WORKER_SCORES" else status,
         "dual_direction_elementary_flows": dual_ef,
         "negative_technosphere_exchanges": neg_tech,
         "zero_benchmark_and_unit_mismatch": zero_and_unit,
@@ -398,6 +383,46 @@ def evaluate_stage_c_qa_redlines(
             "tables": stale_by_table,
         },
         "worker_solver_parity": worker_parity,
+    }
+
+
+def audit_cpc_coverage(flow_rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Count nonempty chains separately from narrow product-based counterexamples."""
+    counts: Counter[str] = Counter()
+    review = []
+    present = 0
+    for row in flow_rows:
+        if row.get("state_code") != 0:
+            continue
+        fds = row["json_ordered"]["flowDataSet"]
+        kind = ((fds.get("modellingAndValidation") or {}).get("LCIMethod") or {}).get("typeOfDataSet")
+        if kind == "Elementary flow":
+            continue
+        info = fds["flowInformation"]["dataSetInformation"]
+        name = get_en((info.get("name") or {}).get("baseName"))
+        cls = (info.get("classificationInformation") or {}).get("common:classification")
+        chain = as_list(cls.get("common:class")) if isinstance(cls, dict) and cls.get("@name") == "CPC" else []
+        leaf = str(chain[-1].get("@classId") or "") if chain and isinstance(chain[-1], dict) else ""
+        present += bool(leaf)
+        item = {"id": row["id"], "version": row.get("version"), "name": name, "code": leaf}
+        try:
+            evidence = product_evidence_cpc(name, "PRODUCT_FLOW" if kind == "Product flow" else "")
+        except CpcManualReviewRequired as exc:
+            counts["needs_review"] += 1
+            review.append({**item, "reason": str(exc)})
+            continue
+        if evidence is None:
+            counts["not_assessed"] += 1
+        elif leaf == evidence[0]:
+            counts["match"] += 1
+        else:
+            counts["mismatch"] += 1
+            review.append({**item, "expected_code": evidence[0], "reason": evidence[1]})
+    return {
+        "product_waste_flows_total": sum(counts.values()),
+        "cpc_chain_present": present,
+        "cpc_content_counts": dict(counts),
+        "cpc_review": review,
     }
 
 
@@ -414,7 +439,7 @@ def main() -> None:
     ap.add_argument(
         "--worker-parity-file",
         default=None,
-        help="Optional JSON mapping process_id -> Rust worker LCIA score for solver parity audit.",
+        help="JSON with matching solver context and all Worker climate scores per reference-flow unit.",
     )
     ap.add_argument(
         "--require-worker-parity",
@@ -899,7 +924,11 @@ def main() -> None:
     co2_ratios = []
     outliers = []
     qa_benchmark_records: list[dict[str, Any]] = []
-    python_scores_by_pid: dict[str, float] = {}
+    # Worker parity covers the entire solved scope per reference unit. The openLCA
+    # benchmark below independently rescales its selected processes by demand.
+    if len(pid_to_idx) != n:
+        raise ValueError("Worker score keys require one solved version per process ID")
+    python_scores_by_pid = {pid: float(total_gwp_per_unit[i]) for pid, i in pid_to_idx.items()}
 
     for pid, orow in sorted(olca_rows.items()):
         idx = pid_to_idx.get(pid)
@@ -913,7 +942,6 @@ def main() -> None:
         ol_ipcc = float(orow.get("IPCC:AR6-100") or 0.0)
         ol_traci = float(orow.get("TRACI:Global warming") or 0.0)
         ol_co2 = float(orow.get("LCI:CO2_air_kg") or orow.get("LCI:carbon dioxide") or 0.0)
-        python_scores_by_pid[pid] = db_gwp
         qa_benchmark_records.append({
             "process_id": pid,
             "process_name": orow.get("process_name", ""),
@@ -974,6 +1002,12 @@ def main() -> None:
         "live_db_ef31_vs_olca_ipcc_ar6_100": pct_summary(gwp_ratios_ipcc),
         "live_db_ef31_vs_olca_traci_gwp": pct_summary(gwp_ratios_traci),
         "live_db_co2_air_vs_olca_co2": pct_summary(co2_ratios),
+        "gt_10pct_outliers_by_method": {
+            "ipcc_ar6_100": len(outliers),
+            "traci_gwp": sum(abs(r - 1.0) > 0.10 for r in gwp_ratios_traci),
+            "co2_air": sum(abs(r - 1.0) > 0.10 for r in co2_ratios),
+        },
+        "gt_10pct_outliers_method": "ipcc_ar6_100",
         "gt_10pct_outliers_count": len(outliers),
         "gt_10pct_outliers": sorted(outliers, key=lambda x: -abs(x["ratio_ipcc"] - 1.0))[:25],
         "parity_csv": str(parity_csv),
@@ -999,26 +1033,12 @@ def main() -> None:
         if "source location:" in get_en(losp.get("descriptionOfRestrictions")).lower():
             proc_preserved_ba += 1
 
-    flow_pw_with_cpc = 0
-    flow_pw_total = 0
-    for r in flow_rows:
-        if r.get("state_code") != 0:
-            continue
-        fds = r["json_ordered"]["flowDataSet"]
-        ft = str(((fds.get("modellingAndValidation") or {}).get("LCIMethod") or {}).get("typeOfDataSet") or "")
-        if ft != "Elementary flow":
-            flow_pw_total += 1
-            cc = ((fds["flowInformation"]["dataSetInformation"].get("classificationInformation") or {}).get("common:classification") or {})
-            if isinstance(cc, dict) and cc.get("@name") == "CPC" and as_list(cc.get("common:class")):
-                flow_pw_with_cpc += 1
-
     d6 = {
         "processes_with_valid_isic_rev5": proc_with_isic,
         "processes_total": len(live_proc_by_id),
         "processes_with_valid_ilcd_location": proc_valid_loc,
         "processes_preserving_original_ba_region_tag": proc_preserved_ba,
-        "product_waste_flows_with_valid_cpc": flow_pw_with_cpc,
-        "product_waste_flows_total": flow_pw_total,
+        **audit_cpc_coverage(flow_rows),
     }
 
     # ============================================================
@@ -1048,7 +1068,7 @@ def main() -> None:
     chk_path = ws / "b5_apply/apply_checkpoint.sqlite"
     cli_audit: dict[str, Any] = {}
     if chk_path.is_file():
-        con = sqlite3.connect(str(chk_path))
+        con = sqlite3.connect(chk_path.resolve().as_uri() + "?mode=ro", uri=True)
         rows_c = con.execute(
             "SELECT tbl, action, status, count(*) FROM apply_log WHERE dry_run=0 GROUP BY tbl, action, status ORDER BY tbl, action, status"
         ).fetchall()
@@ -1069,7 +1089,18 @@ def main() -> None:
             flow_types_by_id[fid] = ft
 
     attributions = _load_optional_attribution_map(args.attribution_file)
-    worker_scores = _load_optional_worker_scores(args.worker_parity_file)
+    versions = [str(r.get("version") or "").strip() for r in lcia_rows
+                if str(r["id"]).lower() == CLIMATE_METHOD_ID]
+    context = fusion_verify.solver_context(
+        {rec.process_id: (rec.version, rec.doc) for rec in m_recs},
+        CLIMATE_METHOD_ID, versions[0] if len(versions) == 1 else "",
+        "unit_of_reference_flow",
+        sorted((*axis, value) for axis, value in ef31_gwp_by_ver_dir.items()),
+    )
+    worker_scores = (
+        fusion_verify.load_worker_scores(args.worker_parity_file, expected_context=context)
+        if args.worker_parity_file else None
+    )
     release_qa_redlines = evaluate_stage_c_qa_redlines(
         process_rows=proc_rows,
         flow_types_by_id=flow_types_by_id,
@@ -1085,9 +1116,10 @@ def main() -> None:
         },
         attributions=attributions,
         worker_scores=worker_scores,
-        require_worker_parity=args.require_worker_parity,
+        require_worker_parity=args.require_worker_parity or args.worker_parity_file is not None,
     )
 
+    release_qa_redlines["worker_solver_parity"]["context"] = context
     report = {
         "d1_source_fidelity": d1,
         "d2_schema_hygiene": d2,
@@ -1112,7 +1144,9 @@ def main() -> None:
         "D7_unresolved": d7["unresolved_reference_count"],
         "C12_release_qa_redlines_status": release_qa_redlines["status"],
     }, ensure_ascii=False, indent=2))
-    if args.fail_on_qa_redlines and release_qa_redlines["status"] != "PASS":
+    if (args.fail_on_qa_redlines and release_qa_redlines["status"] != "PASS") or (
+        args.require_worker_parity and release_qa_redlines["worker_solver_parity"]["status"] != "PASS"
+    ):
         sys.exit(1)
 
 

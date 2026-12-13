@@ -2,6 +2,10 @@
 
 Read-only analysis, governed cleaning, and full-context Chinese (`zh`) localization scripts for BAFU owner-draft tasks (`tiangong-lca/foundry#338` and `tiangong-lca/foundry#343`).
 
+## Solver checks
+
+Both P3 rounds compare EF climate scores per process quantitative reference. Each score includes the process reference amount. Use [context-bound Worker evidence](../_fusion_lib/README.md#solver-evidence) from the same full graph and factor inputs. The optional `--fail-on-qa-redlines` switch rejects skipped parity and failed gates. A completed diagnostic run alone conveys no release approval.
+
 ## Localization Pipeline (`#343`, `zh_p*.py`)
 
 - `zh_p1_snapshot_and_profile.py`: Read-only snapshot (`BEGIN TRANSACTION READ ONLY`) & 100% multilingual path profiler across all 5 BAFU `st=0` tables plus referenced `st=100` assets and official `st=100` bilingual glossary corpus.

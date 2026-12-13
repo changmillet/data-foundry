@@ -2,6 +2,16 @@
 
 Read-only baseline/post-upgrade fusion quality assessment, local openLCA benchmarking, incremental candidate preparation, and CLI/Edge draft execution scripts for USLCI upgrade tasks (`tiangong-lca/foundry#345`, recorded deviations in `tiangong-lca/foundry#347`).
 
+## Reading the evidence
+
+Use a fresh offline workspace for each frozen input. Retain the source, public flow and method snapshots, and never reuse an earlier write authorization.
+
+- Stage B4 checks CAS and emission time horizon before direct, historical, deterministic and AI reuse. Regenerate B4 before B3. B3 rejects stale decision files, changed reference pools and conflicting AI approvals. Review unresolved candidates in `ef_ai_review_queue.jsonl`.
+- Product evidence takes precedence over industry hints. `flow_classification_review.md` and `flow_classification_decisions.json` retain resolved candidates and the full review roster. Missing evidence for a product prevents whole-package materialization. A retained decision is a candidate only. Resolve uncertain products through the current classification task before preparing a new package.
+- Stage C reports classification chain presence separately from the limited product review. Unassessed rows have no semantic verdict. IPCC, TRACI and CO2 comparisons have independent denominators and outlier counts. The legacy outlier list is IPCC only.
+- For C-12, see [solver evidence](../_fusion_lib/README.md#solver-evidence). The score scope is the complete solved USLCI inventory per unit of reference flow. The openLCA demand scaling applies only to its benchmark sample. `--require-worker-parity` requires a successful comparison. `--fail-on-qa-redlines` rejects incomplete or failing checks.
+- T4 reviews bind the six assembled files, pairing and deterministic sample. Rebuild the review if an input changes. The naturalness target of 4.5 and accuracy target of 4.6 are reported separately from the zero-defect gate. An incomplete sample cannot qualify.
+
 ## Script Inventory
 
 ### Shared Utilities

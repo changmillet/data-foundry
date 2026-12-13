@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 import hashlib
 import json
 import math
+from pathlib import Path
 import random
 import re
 from typing import Any
@@ -779,6 +780,57 @@ def build_stale_multiversion_st100_sql(table_name: str = "processes") -> str:
     return assert_readonly_sql(sql)
 
 
+def _score_map(pairs: Iterable[tuple[Any, Any]]) -> dict[str, float]:
+    scores = {}
+    for raw_key, value in pairs:
+        key = raw_key.strip().lower() if isinstance(raw_key, str) else ""
+        score = _safe_float(value)
+        if not key or key in scores or score is None:
+            raise ValueError("Solver scores require unique nonempty process IDs and finite values")
+        scores[key] = score
+    return scores
+
+
+def solver_context(
+    processes: Mapping[str, tuple[str, Any]], method_id: str, version: str, demand_basis: str, factors: Any,
+) -> dict[str, str]:
+    """Identify the numerical inputs independently of the resulting scores."""
+    return {
+        "method_id": method_id,
+        "method_version": version,
+        "demand_basis": demand_basis,
+        "processes_sha256": canon_sha({pid: canon_sha(row) for pid, row in processes.items()}),
+        "factors_sha256": canon_sha(factors),
+    }
+
+
+def load_worker_scores(
+    path: str | Path, *, expected_context: Mapping[str, str] | None = None,
+) -> dict[str, float]:
+    """Accept a process map, a scores envelope, or process_id/value rows without dropping evidence."""
+    def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        obj = dict(pairs)
+        if len(pairs) != len(obj):
+            raise ValueError("Duplicate key in Worker evidence")
+        return obj
+
+    raw = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique_object)
+    if expected_context is not None:
+        if (not isinstance(raw, dict) or set(raw) != {"context", "scores"}
+                or not expected_context.get("method_version") or raw["context"] != expected_context):
+            raise ValueError("Worker score context missing or does not match the frozen solver inputs")
+        raw = raw["scores"]
+    elif isinstance(raw, dict) and "scores" in raw:
+        if set(raw) != {"scores"}:
+            raise ValueError("Worker score metadata requires an expected context")
+        raw = raw["scores"]
+    if isinstance(raw, dict):
+        return _score_map(raw.items())
+    if isinstance(raw, list) and all(isinstance(row, dict) for row in raw):
+        return _score_map((row.get("process_id"), row.get("value")) for row in raw)
+    raise ValueError("Invalid Worker score file")
+
+
 def compare_solver_parity(
     python_scores: Mapping[str, float],
     worker_scores: Mapping[str, float] | None,
@@ -789,7 +841,14 @@ def compare_solver_parity(
     max_samples: int = 50,
 ) -> dict[str, Any]:
     """Compare offline Python `scipy` LCIA results against Rust `worker` snapshot/solver outputs."""
-    py_norm = {k.strip().lower(): float(v) for k, v in python_scores.items() if _safe_float(v) is not None}
+    try:
+        py_norm = _score_map(python_scores.items())
+        wk_norm = _score_map((worker_scores or {}).items())
+    except ValueError as exc:
+        return {
+            "status": "FAIL", "error": str(exc), "compared_count": 0,
+            "python_count": len(python_scores), "worker_count": len(worker_scores or {}),
+        }
     if not worker_scores:
         return {
             "status": "FAIL" if require_worker_scores else "SKIPPED_NO_WORKER_SCORES",
@@ -797,13 +856,12 @@ def compare_solver_parity(
             "worker_count": 0,
             "compared_count": 0,
             "mismatch_count": 0,
-            "missing_in_worker_count": len(py_norm) if require_worker_scores else 0,
+            "missing_in_worker_count": len(py_norm),
             "max_rel_diff": None,
             "max_abs_diff": None,
             "sample_mismatches": [],
         }
 
-    wk_norm = {k.strip().lower(): float(v) for k, v in worker_scores.items() if _safe_float(v) is not None}
     common_keys = sorted(set(py_norm) & set(wk_norm))
     missing_in_worker = sorted(set(py_norm) - set(wk_norm))
     missing_in_python = sorted(set(wk_norm) - set(py_norm))
@@ -817,7 +875,7 @@ def compare_solver_parity(
         wv = wk_norm[key]
         adiff = abs(pv - wv)
         denom = max(abs(pv), abs(wv), abs_tol)
-        rdiff = adiff / denom
+        rdiff = adiff / denom if denom else 0.0
         if adiff > max_abs_diff:
             max_abs_diff = adiff
         if rdiff > max_rel_diff:
@@ -834,7 +892,7 @@ def compare_solver_parity(
             )
 
     mismatches.sort(key=lambda item: (-item["rel_diff"], -item["abs_diff"], item["key"]))
-    passed = len(mismatches) == 0 and len(missing_in_worker) == 0 and len(common_keys) > 0
+    passed = bool(common_keys) and not (mismatches or missing_in_worker or missing_in_python)
     return {
         "status": "PASS" if passed else "FAIL",
         "python_count": len(py_norm),
@@ -847,6 +905,7 @@ def compare_solver_parity(
         "max_abs_diff": max_abs_diff,
         "sample_mismatches": mismatches[:max_samples],
         "sample_missing_in_worker": missing_in_worker[:max_samples],
+        "sample_missing_in_python": missing_in_python[:max_samples],
     }
 
 

@@ -70,6 +70,7 @@ WS_OUT = FOUNDRY_ROOT / ".foundry/workspaces/bafu-fusion-20261204"
 SNAP_DIR = WS_OUT / "snapshot"
 P3_DIR = WS_OUT / "p3_plan"
 CMP_DIR = FOUNDRY_ROOT / ".foundry/workspaces/bafu-2026-v1-vs-2025-v2-local-compare-20260715"
+CLIMATE_METHOD_ID = "6209b35f-9447-40b5-b68c-a1099e3674a0"
 PLATFORM_LCIA_DIR = WS_ROOT / "platform/public/lciamethods"
 CONSOLE_ROOT = Path(
     os.environ.get("LCA_DATA_CONSOLE_ROOT", str(FOUNDRY_ROOT.parents[1] / "tiangong-lca-data-console"))
@@ -2112,10 +2113,23 @@ def build_cleaned_bafu_state() -> dict[str, Any]:
     }
 
 
+def worker_context(processes: dict, factors: dict, cache: dict) -> dict[str, str]:
+    methods = json.loads((PLATFORM_LCIA_DIR / "list.json").read_text(encoding="utf-8"))["files"]
+    versions = [m["version"] for m in methods if m["id"] == CLIMATE_METHOD_ID]
+    return verify.solver_context(
+        {uid: (row["version"], row["json_ordered"]) for uid, row in processes.items()},
+        CLIMATE_METHOD_ID, versions[0] if len(versions) == 1 else "",
+        "process_quantitative_reference",
+        sorted((fid, (cache.get(f"{fid}:{direction}") or {}).get("@version", ""), direction,
+                values[CLIMATE_METHOD_ID])
+               for (fid, direction), values in factors.items() if CLIMATE_METHOD_ID in values),
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--attribution-file", default="", help="Optional JSON map of per-process >10% benchmark attributions")
-    ap.add_argument("--worker-parity-file", default="", help="Optional JSON map of Rust worker Climate Change scores")
+    ap.add_argument("--worker-parity-file", default="", help="JSON with matching solver context and all Worker climate scores per process quantitative reference")
     ap.add_argument("--fail-on-qa-redlines", action="store_true", help="Exit nonzero if any C-12 QA redline fails")
     args = ap.parse_args(argv)
     if d456 is None or vmr is None or vtd is None:
@@ -2127,10 +2141,6 @@ def main(argv: list[str] | None = None) -> int:
     attributions: dict[str, dict[str, Any]] = {}
     if args.attribution_file:
         attributions = json.loads(Path(args.attribution_file).read_text(encoding="utf-8"))
-    worker_cc_scores: dict[str, float] | None = None
-    if args.worker_parity_file:
-        worker_cc_scores = json.loads(Path(args.worker_parity_file).read_text(encoding="utf-8"))
-
     st = build_cleaned_bafu_state()
     t0 = st["t0"]
     src2026 = st["src2026"]
@@ -2473,7 +2483,7 @@ def main(argv: list[str] | None = None) -> int:
 
     sim_all_ef31_summary: dict[str, Any] = {}
     cc_ratios_by_unit: dict[str, list[float]] = defaultdict(list)
-    cc_mid = "6209b35f-9447-40b5-b68c-a1099e3674a0"
+    cc_mid = CLIMATE_METHOD_ID
     cc_per_qref: dict[str, float] = {}
     cc_bench_records_all: list[dict[str, Any]] = []
     cc_bench_records_unchanged: list[dict[str, Any]] = []
@@ -2608,17 +2618,22 @@ def main(argv: list[str] | None = None) -> int:
         cc_bench_records_unchanged,
         threshold_pct=10.0,
         attributions=attributions,
-        require_nonempty=bool(cc_bench_records_unchanged),
+        require_nonempty=True,
     )
     qa_stale_st100 = evaluate_bafu_stale_multiversion_st100(
         st.get("pub_ef_st100_rows") or [],
         st.get("pub_proc_st100_rows") or [],
+    )
+    context = worker_context(cleaned_procs, cf_lookup, platform_ff)
+    worker_cc_scores = (
+        verify.load_worker_scores(args.worker_parity_file, expected_context=context) if args.worker_parity_file else None
     )
     qa_worker_parity = verify.compare_solver_parity(
         cc_per_qref,
         worker_cc_scores,
         require_worker_scores=bool(args.worker_parity_file),
     )
+    qa_worker_parity["context"] = context
     qa_worker_compat = verify.evaluate_worker_aligned_technosphere_compatibility(
         list(cleaned_procs.values()),
         flow_types_by_id=flow_types_all,
@@ -2770,7 +2785,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"\n[SIM-ALL] Completed in {summary['elapsed_seconds']}s -> {P3_DIR / 'p3_sim_all_verification.json'}")
     if args.fail_on_qa_redlines:
         redline_failed = any(
-            block.get("status") == "FAIL"
+            block.get("status") != "PASS"
             for block in release_qa_redlines.values()
         )
         if redline_failed:
