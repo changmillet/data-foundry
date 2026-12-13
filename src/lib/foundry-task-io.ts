@@ -170,8 +170,9 @@ function parseTaskRepair(value: unknown): NonNullable<FoundryTaskJob["repair"]> 
     contract: item.contract,
     before: item.before,
     candidate: item.candidate,
-    ...(item.scientific !== undefined ? { scientific: item.scientific } : {}),
+    // Immutable task publication compares the writer's exact JSON bytes.
     predecessor,
+    ...(item.scientific !== undefined ? { scientific: item.scientific } : {}),
   };
 }
 

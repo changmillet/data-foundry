@@ -9,6 +9,7 @@ import {
   parseFoundryTaskStartSpec,
   taskStartSpecFingerprint,
 } from "../../src/lib/foundry-task-start-spec.ts";
+import { bytes, parseTaskJob } from "../../src/lib/foundry-task-io.ts";
 import { sha256Json } from "../../src/lib/identity-preflight-proof.ts";
 
 const base = {
@@ -271,4 +272,43 @@ test("the repair lane registers through the same facade wiring without a tempora
   // task start stays credential-free: the fresh owner preflight belongs to task resume, never to
   // registration, so the registration path must not reference the owner-CLI runner at all.
   assert.equal(/runFoundryRepairPreflight/u.test(source), false);
+});
+
+test("scientific and metadata repair jobs reload with byte-identical registration fields", () => {
+  const scientific = "inputs/scientific.json";
+  const hash = "a".repeat(64);
+  for (const spec of [
+    repairBase,
+    {
+      ...repairBase,
+      sources: [...repairBase.sources, { path: scientific }],
+      repair: { ...repairBase.repair, kind: "existing-owner-draft-scientific", scientific },
+    },
+  ]) {
+    const repair = parseFoundryTaskStartSpec(spec).repair;
+    assert.ok(repair);
+    const job = {
+      schema: "tiangong-foundry.job.v2",
+      workspace_id: "workspace",
+      task_id: "fixture",
+      actor_id: spec.actor_id,
+      request_id: spec.request_id,
+      lane: spec.lane,
+      target_profile: spec.profile_id,
+      target_entities: spec.target_entities,
+      source_manifest: { path: "source-manifest.json", sha256: hash },
+      profile_lock: { path: "profile-lock.json", sha256: hash },
+      seed_manifest: null,
+      runtime_identity: {
+        package_name: "foundry",
+        package_version: "1.0.0",
+        manifest_sha256: hash,
+        entry_sha256: hash,
+      },
+      write_policy: { mode: "dry-run", remote_state_code: 0 },
+      created_at_utc: "2026-01-01T00:00:00.000Z",
+      repair,
+    };
+    assert.equal(bytes(parseTaskJob(job)).toString(), bytes(job).toString());
+  }
 });
