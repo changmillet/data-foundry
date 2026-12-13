@@ -45,6 +45,84 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(resolver.identity_conflict("chemical", "emission/water", "",
                          {"cls_str": "Emissions to soil, unspecified"}), "")
 
+    def test_unsupported_specialization_cannot_return_via_uuid_v6_or_review(self):
+        for source, target in [
+            ("emission/water", "Emissions to sea water"),
+            ("emission/water", "Emissions to fresh water"),
+            ("emission/water/fresh water body", "Emissions to sea water"),
+            ("emission/water/saline water body/ocean", "Emissions to fresh water"),
+        ]:
+            with self.subTest(source=source, target=target):
+                wrong = candidate("old") | dict(cls_str=target, sub=resolver.parse_medium_and_sub(target)[1])
+                dec, queue, fix = resolve([wrong], fid="old", category=source)
+                self.assertIsNone(dec)
+                self.assertEqual(queue["top_candidates"], [])
+                self.assertIn("water", fix["rejected_reason"])
+
+    def test_marine_source_prefers_a_compatible_target_and_blocks_stale_materialization(self):
+        fresh = candidate("old") | dict(cls_str="Emissions to fresh water", sub="fresh")
+        sea = candidate("sea") | dict(cls_str="Emissions to sea water", sub="sea")
+        category = "emission/water/saline water body/ocean"
+        decision, queue, fix = resolve([fresh, sea], category=category)
+        self.assertEqual(decision["canonical_id"], "sea")
+        self.assertIsNone(queue)
+        self.assertIn("water_subcompartment_conflict", fix["rejected_reason"])
+        stale = decision | dict(canonical_id="old", canonical_classification=fresh["cls_str"],
+                                reference_pool="pool")
+        source = dict(flowType="ELEMENTARY_FLOW", cas=fresh["cas"], name=fresh["base_name"],
+                      category=category)
+        with (tempfile.TemporaryDirectory() as tmp,
+              patch.object(materialize, "reference_pool_key", return_value="pool"),
+              patch.object(materialize, "fp_dim_from_olca_flow", return_value="Mass")):
+            root = Path(tmp)
+            (root / "ef_decisions_deterministic.jsonl").write_text(json.dumps(stale))
+            with self.assertRaisesRegex(ValueError, "conflicting"):
+                materialize.load_ef_decisions(root, {"src": source})
+
+    def test_unknown_air_location_does_not_imply_a_specific_release_height(self):
+        for target in ("urban air close to ground", "non-urban air or from high stacks",
+                       "lower stratosphere and upper troposphere"):
+            with self.subTest(target=target):
+                self.assertEqual(resolver.identity_conflict("X", "emission/air", "",
+                    {"cls_str": "Emissions to " + target}), "unsupported_air_subcompartment")
+        self.assertEqual(resolver.identity_conflict("X", "emission/air/troposphere/urban", "",
+            {"cls_str": "Emissions to non-urban air or from high stacks"}), "air_subcompartment_conflict")
+
+    def test_water_quality_evidence_and_compatible_locations_are_preserved(self):
+        for name, source, target in [
+            ("Water, saline", "emission/water", "Emissions to sea water"),
+            ("Water, brackish", "emission/water", "Emissions to sea water"),
+            ("Fresh water", "emission/water", "Emissions to fresh water"),
+            ("X", "emission/water/fresh water body/river", "Emissions to fresh water"),
+            ("X", "emission/air/troposphere/high", "Emissions to non-urban air or from high stacks"),
+            ("X", "emission/air/stratosphere", "Emissions to lower stratosphere and upper troposphere"),
+            ("X", "resource/water", "Resources from fresh water"),
+        ]:
+            with self.subTest(name=name, source=source):
+                self.assertEqual(resolver.identity_conflict(name, source, "", {"cls_str": target}), "")
+        self.assertTrue(resolver.identity_conflict("Water", "emission/water", "",
+            {"cls_str": "Emissions to fresh water"}))
+        self.assertTrue(resolver.identity_conflict("Water, brackish", "emission/water", "",
+            {"cls_str": "Emissions to fresh water"}))
+
+    def test_stale_specific_air_candidate_is_filtered_before_model_use(self):
+        item = dict(source_flow_id="src", source_name="kresoxim methyl", source_category="emission/air",
+                    source_cas="143390-89-0", source_dim="Mass", reference_pool="pool",
+                    top_candidates=[candidate("specific") | dict(med="air", cls_str="Emissions to urban air")])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            res = root / "b4_resolution"
+            res.mkdir()
+            (res / "ef_ai_review_queue.jsonl").write_text(json.dumps(item))
+            with (patch.object(matcher._common, "resolve_workspace_dir", return_value=root),
+                  patch.object(sys, "argv", ["matcher"]),
+                  patch.object(matcher, "call_codex", return_value="[]") as codex,
+                  patch.object(matcher, "call_claude", return_value="[]") as claude):
+                matcher.main()
+            codex.assert_not_called()
+            claude.assert_not_called()
+            self.assertEqual((res / "ef_decisions_ai_verified.jsonl").read_text(), "")
+
     def test_null_ai_candidate_list_remains_unresolved(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp); res = root / "b4_resolution"; res.mkdir()

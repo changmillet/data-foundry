@@ -206,7 +206,7 @@ def parse_medium_and_sub(cat_str: str, flow_name: str = "") -> tuple[str, str]:
         if "ground" in sl or "subterranean" in sl or "soil" in sl:
             return "resource", "ground"
         return "resource", "unspecified"
-    if "air" in sl:
+    if "air" in sl or "stratosphere" in sl:
         if re.search(r"\bindoors?\b", sl):
             return "air", "indoor"
         if "stratosphere" in sl or "very high" in sl:
@@ -317,10 +317,28 @@ _LONG_TERM = re.compile(r"\blong[\s_-]*term\b", re.IGNORECASE)
 
 def identity_conflict(src_name: str, src_cat: str, src_cas: str, cand: Mapping[str, Any]) -> str:
     """Preserve compartment, emission horizon and chemical identifier evidence."""
-    source_indoor = parse_medium_and_sub(src_cat) == ("air", "indoor")
-    target_indoor = parse_medium_and_sub(str(cand.get("cls_str") or "")) == ("air", "indoor")
-    if source_indoor != target_indoor:
+    src_medium, src_sub = parse_medium_and_sub(src_cat)
+    dst_medium, dst_sub = parse_medium_and_sub(str(cand.get("cls_str") or ""))
+    if (src_sub == "indoor") != (dst_sub == "indoor"):
         return "indoor_air_mismatch"
+    if src_medium == dst_medium == "air":
+        if src_sub == "unspecified" and dst_sub != "unspecified":
+            return "unsupported_air_subcompartment"
+        if {src_sub, dst_sub} == {"urban", "non_urban"}:
+            return "air_subcompartment_conflict"
+    if src_medium == dst_medium == "water":
+        if src_sub == "unspecified" and dst_sub != "unspecified":
+            # A water flow can carry its own explicit quality. The classifier
+            # defaults to fresh for plain water, which gives no evidence here.
+            quality = ef_guards.classify_water_quality(src_name, src_cat)
+            if quality == "saline":
+                src_sub = "sea"
+            elif quality == "fresh" and re.search(r"\bfresh(?:water)?\b", src_name, re.I):
+                src_sub = "fresh"
+            else:
+                return "unsupported_water_subcompartment"
+        if {src_sub, dst_sub} == {"fresh", "sea"}:
+            return "water_subcompartment_conflict"
     target_cas = clean_cas(cand.get("cas"))
     source_cas = clean_cas(src_cas)
     if source_cas and target_cas and target_cas != source_cas:
