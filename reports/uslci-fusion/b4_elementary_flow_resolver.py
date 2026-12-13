@@ -37,6 +37,7 @@ for _p in (str(_SCRIPT_DIR), str(_REPORTS_DIR)):
         sys.path.insert(0, _p)
 import _common  # noqa: E402
 from _fusion_lib import ef_guards  # noqa: E402
+from _fusion_lib.snapshot import sha256_file  # noqa: E402
 
 FOUNDRY_ROOT = Path(__file__).resolve().parents[2]
 HIST_V6 = FOUNDRY_ROOT / ".foundry/workspaces/uslci-full-import-20260612T093202Z/decisions-v6/identity-decisions.jsonl"
@@ -309,6 +310,22 @@ def is_water_match_compatible(src_name: str, src_cat: str, cand: Mapping[str, An
     return cand_wq == src_wq
 
 
+_LONG_TERM = re.compile(r"\blong[\s_-]*term\b", re.IGNORECASE)
+
+
+def identity_conflict(src_name: str, src_cat: str, src_cas: str, cand: Mapping[str, Any]) -> str:
+    """Do not infer a different emission horizon or override conflicting identifiers by name."""
+    target_cas = clean_cas(cand.get("cas"))
+    source_cas = clean_cas(src_cas)
+    if source_cas and target_cas and target_cas != source_cas:
+        return "cas_mismatch"
+    source_long = _LONG_TERM.search(f"{src_cat} {src_name}")
+    target_long = _LONG_TERM.search(f"{cand.get('cls_str', '')} {cand.get('base_name', '')}")
+    if bool(source_long) != bool(target_long):
+        return "time_horizon_mismatch"
+    return ""
+
+
 def is_candidate_guard_compatible(
     src_name: str,
     src_cat: str,
@@ -319,6 +336,8 @@ def is_candidate_guard_compatible(
 ) -> bool:
     """Apply C-11, EF-03/EF-09/EF-11..EF-16, and legacy ELCD guards to a public EF candidate."""
     cid = str(cand.get("id") or "").lower()
+    if identity_conflict(src_name, src_cat, src_cas, cand):
+        return False
     if cid in BLOCKED_PUBLIC_EF_UUIDS:
         return False
     if ef_guards.is_legacy_uncharacterized_elcd_flow(
@@ -487,6 +506,8 @@ def resolve_single_uslci_ef(
             "canonical_id": cand["id"],
             "canonical_version": cand["version"],
             "canonical_name": cand["base_name"],
+            "canonical_cas": cand["cas"],
+            "canonical_classification": cand["cls_str"],
             "canonical_dim": cand["dim"],
             "unit_multiplier": unit_multiplier,
             "lcia_hits": cand["lcia_hits"],
@@ -530,7 +551,7 @@ def resolve_single_uslci_ef(
         cand = pub_by_id.get(tgt_uuid)
         if cand is None:
             cand = _pick_best(pub_by_name_med.get((norm_text(tgt_name), "resource"), []), "Area*time")
-        if cand is not None and cand["dim"] == "Area*time":
+        if cand is not None and cand["dim"] == "Area*time" and not identity_conflict(src_name, src_cat, src_cas, cand):
             return _build_decision(cand, tier="tier0b_canonical_ef31_land_occupation"), None, None
 
     # Tier 0c (C-11(4) + C-10): Canonical EF 3.1 `Transformation, from/to ...` (Area) mapping
@@ -543,7 +564,7 @@ def resolve_single_uslci_ef(
     # Tier 0d (C-11(3)): Air resource CO2 uptake ONLY -> canonical biogenic `da174fac` (never Methane!)
     if src_med == "resource" and src_sub == "air" and is_co2_flow(src_name, src_cas) and src_orig in ("unqualified", "biogenic"):
         cand = pub_by_id.get(PUBLIC_CO2_UPTAKE_BIOGENIC_ID)
-        if cand is not None and cand["dim"] == src_dim:
+        if cand is not None and cand["dim"] == src_dim and not identity_conflict(src_name, src_cat, src_cas, cand):
             v6_old = str(v6.get("canonical_flow_id") or "") if v6 else ""
             fix = (
                 {
@@ -572,6 +593,8 @@ def resolve_single_uslci_ef(
             v6_rejected_reason = "canonical_not_in_public_st100"
         elif cand["med"] != src_med:
             v6_rejected_reason = f"medium_mismatch:{src_med}->{cand['med']}"
+        elif conflict := identity_conflict(src_name, src_cat, src_cas, cand):
+            v6_rejected_reason = conflict
         elif not is_water_match_compatible(src_name, src_cat, cand):
             v6_rejected_reason = f"c11_water_purity_mismatch:{src_name}({src_cat})->{cand['id']}({cand['base_name']})"
         elif not is_candidate_guard_compatible(src_name, src_cat, src_cas, src_med, src_orig, cand):
@@ -721,11 +744,9 @@ def resolve_single_uslci_ef(
     src_toks = {t for t in norm_text(src_name).split() if len(t) >= 3}
     scored_cands = []
     for c in pub_by_med_dim.get((src_med, src_dim), []):
-        if not is_candidate_guard_compatible(src_name, src_cat, src_cas, src_med, src_orig, c):
-            continue
         ctoks = {t for t in c["norm_name"].split() if len(t) >= 3}
         inter = len(src_toks & ctoks)
-        if inter == 0:
+        if inter == 0 or not is_candidate_guard_compatible(src_name, src_cat, src_cas, src_med, src_orig, c):
             continue
         jacc = inter / max(len(src_toks | ctoks), 1)
         scored_cands.append((round(jacc, 4), inter, 1 if c["sub"] == src_sub else 0, c["lcia_hits"], c))
@@ -737,6 +758,7 @@ def resolve_single_uslci_ef(
             "base_name": c["base_name"],
             "cas": c["cas"],
             "sub": c["sub"],
+            "cls_str": c["cls_str"],
             "dim": c["dim"],
             "lcia_hits": c["lcia_hits"],
             "jaccard": jacc,
@@ -759,12 +781,21 @@ def resolve_single_uslci_ef(
     return None, ai_row, fix
 
 
+def reference_pool_key(snap_dir: Path) -> str:
+    """Bind decisions to the exact public pool and method snapshot used for ranking."""
+    return ":".join(sha256_file(snap_dir / name) for name in (
+        "public_st100_flows_meta.jsonl.gz", "public_lciamethods_st100.jsonl.gz"
+    ))
+
+
 def main() -> None:
     ws = _common.resolve_workspace_dir()
     src_dir = ws / "merged_source_09_elci"
     snap_dir = ws / "snapshot_stage_a_03"
     out_dir = ws / "b4_resolution"
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    pool_key = reference_pool_key(snap_dir)
 
     # 1. Load public LCIA method hit counts keyed by (flow_id, flow_version) aligned with Rust worker BiosphereFlowAxisKey.
     # Factors omitting @version fall back to empty-version key so stale versions (e.g. @03.00.000) never inherit CFs from newer versions.
@@ -913,9 +944,11 @@ def main() -> None:
                 stats["v6_rejected_to_ai_queue"] += 1
         if dec is not None:
             stats[dec["tier"]] += 1
+            dec["reference_pool"] = pool_key
             decisions.append(dec)
         elif ai_row is not None:
             stats["tier4_ai_or_private_queue"] += 1
+            ai_row["reference_pool"] = pool_key
             ai_queue.append(ai_row)
 
     with (out_dir / "ef_decisions_deterministic.jsonl").open("w", encoding="utf-8") as fh:

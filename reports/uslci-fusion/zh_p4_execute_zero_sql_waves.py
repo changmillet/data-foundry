@@ -46,6 +46,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import _common  # noqa: E402
+import zh_p3b_semantic_qa_deepseek as semantic_qa  # noqa: E402
 from zh_p1_snapshot_and_profile import EXCLUDED_LEGACY_KEYS, PROTECTED_ST100_KEYS  # noqa: E402
 
 EXPECTED_OWNER = _common.USLCI_EXPECTED_OWNER_USER_ID
@@ -99,10 +100,10 @@ def verify_preflight(zh_dir: Path, *, allow_dry_run: bool = False) -> tuple[str,
     if not p3b_path.is_file():
         raise RuntimeError(f"FAIL-CLOSED: missing {p3b_path}")
     p3b = json.loads(p3b_path.read_text(encoding="utf-8"))
-    if int(p3b.get("defect_count", 1)) != 0 or int(p3b.get("reviewed_count", 0)) < 100:
-        raise RuntimeError(
-            f"FAIL-CLOSED: P3B DeepSeek QA not clean (reviewed={p3b.get('reviewed_count')}, defects={p3b.get('defect_count')})"
-        )
+    if not semantic_qa.review_current(
+        p3b, semantic_qa.sample_cards(zh_dir), semantic_qa.assembled_digest(zh_dir)
+    ):
+        raise RuntimeError("FAIL-CLOSED: incomplete, stale or defective P3B semantic QA, rerun P3B")
 
     # 3. Task authorization grant (<=24h, sql_lane_authorized=false)
     if not allow_dry_run:

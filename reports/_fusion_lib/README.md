@@ -23,6 +23,14 @@ Per [`docs/capability-ownership-policy.md`](../../docs/capability-ownership-poli
 | `verify.py` | Canonical JSON hashing (`canon_sha`), deterministic 120-row stratified bit-exact readback verification (`verify_stratified_readback`), Markdown renderers, and `C-12` mechanical release QA redlines (`audit_dual_direction_elementary_flows`, `audit_negative_technosphere_exchanges`, `audit_zero_benchmark_and_unit_mismatch`, fail-closed `evaluate_benchmark_deviation_gate`, `audit_stale_multiversion_st100`, `compare_solver_parity`, and Rust `worker` compatibility). |
 | `retention.py` | Strictly read-only `.foundry/workspaces` inventory and retention report generator grouped by size, age, and task family with active-lock and active-task checks. |
 
+## Solver evidence
+
+A report without Worker scores records `SKIPPED_NO_WORKER_SCORES`. Strict release checks require an actual comparison. A missing benchmark, inconsistent process IDs, non-finite scores or duplicate keys cannot pass. Diagnostic output remains available without release approval.
+
+The USLCI Stage C and BAFU Sim-All commands accept `--worker-parity-file` with exactly two fields, `context` and `scores`. Use the matching Worker run's independently verified inputs to construct the context reported under `worker_solver_parity.context`. The fields identify method ID, method version, demand basis, a SHA-256 over the canonical map of process ID to the digest of its version and document, and a SHA-256 over sorted climate factor axes and values. The score map must cover the identical process set. Preserve the Worker run receipt separately. The context comparison detects mismatches and does not authenticate the producer.
+
+Historical unbound score files are unsuitable for release qualification. Do not project subset results onto a full graph or reuse the openLCA sample as Worker evidence.
+
 ## Usage
 
 Run any Foundry report script through the single-command launcher `reports/run.sh`:

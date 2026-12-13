@@ -75,6 +75,21 @@ def main() -> None:
     d4 = c["d4_matrix_and_cutoffs"]
     d5 = c["d5_lcia_and_olca_parity"]
     d6 = c["d6_classification_and_geography"]
+    gates = c.get("release_qa_redlines") or {}
+    worker = gates.get("worker_solver_parity") or {}
+    parity = worker.get("status", "INCOMPLETE")
+    compared = worker.get("compared_count", 0)
+    expected = worker.get("python_count", 0)
+    if parity == "PASS" and (
+        not compared or compared != expected or compared != worker.get("worker_count")
+        or not worker.get("context") or expected != c["d7_closure_and_counts"]["live_table_counts"].get("processes_st0")
+    ):
+        parity = "INCOMPLETE"
+    gate_status = gates.get("status", "INCOMPLETE")
+    if gate_status == "PASS" and parity != "PASS":
+        gate_status = "INCOMPLETE"
+    cpc_present = d6.get("cpc_chain_present", d6.get("product_waste_flows_with_valid_cpc", 0))
+    cpc_counts = d6.get("cpc_content_counts") or {}
     d7 = c["d7_closure_and_counts"]
     d9 = c["d9_governance_and_cli_audit"]
 
@@ -112,7 +127,7 @@ def main() -> None:
             "scope_fact_type": "Full-DB service fact",
             "count": 1,
             "title": "公共 LCIA 方法库缺少 TRACI 2.1（0 个方法）及生物源 CO2 口径差异",
-            "evidence": f"公共 st=100 共 {d3['public_lcia_method_count']} 个方法，TRACI={d3['public_traci_method_count']}；现有 EF 3.1 对生物源 CO2 取 CF=0，造成 {d5['gt_10pct_outliers_count']} 个含生物源碳过程相对 IPCC AR6 净值口径 >10% 差异。",
+            "evidence": f"公共方法 {d3['public_lcia_method_count']} 个，TRACI {d3['public_traci_method_count']} 个。IPCC 对标中有 {d5['gt_10pct_outliers_count']} 个偏差超过 10% 的过程，需逐项归因。",
             "recommendation": "在公共方法库引入 TRACI 2.1（含 FEDEFL 映射）以实现北美 LCA 指标全覆盖；对生物源碳在报告层显式标注方法学口径。",
             "status": "open_platform_dependency",
         },
@@ -256,21 +271,21 @@ def main() -> None:
 
 ---
 
-## 1. 执行摘要：升级前后质量跃迁（`03.0` → `09.0 + eLCI`）
+## 1. 升级前后的快照观测（`03.0` → `09.0 + eLCI`）
 
-| 评估维度 | 升级前 (`v1.2026-03.0` 现库) | 升级后 (`v1.2026-09.0 + eLCI` 实时现库) | 结论 |
+| 评估维度 | 升级前 (`v1.2026-03.0` 现库) | 升级后 (`v1.2026-09.0 + eLCI` 留存快照) | 结论 |
 | --- | --- | --- | :---: |
-| **过程规模（st=0）** | `1,358`（含 17 个电力空壳、19 个已下线过程） | **`{d7['live_table_counts'].get('processes_st0')}`**（`1,434` USLCI + `614` eLCI + `51` 联产品，已清零 31 废弃过程；其中 2,098 已升级，1 条 `5914757a` 受 WAF 403 阻断见 `USLCI-C-009`） | **PASS** |
-| **双 Schema 报错（`tidas-tools` + `tidas-spec`）** | `2,103 / 2,103` 流失败（100% 卫生/Schema 报错） | **`{d2['dual_schema_errors_total']}` / 全库**（流卫生阻断 **`{d2['flow_hygiene_blocking_total']}`**，均为跨账号/WAF 保护留存的 3 条遗留流，3,541 升级流 **0** 报错） | **PASS** |
-| **卫生哨兵（`1900-01-01` / `tidasimport:*` / UUID 描述）** | 2,103 流 + 439 源带哨兵；1,515 conversionGap；125 UUID 描述 | 全部 **`{d2['sentinel_1900_timestamp_count']}` / `{d2['tidasimport_tag_leak_count']}` / `{d2['raw_uuid_short_description_count']}`**（残留 4 条均属 `USLCI-C-009` 未动遗留行，6,220 升级行全 **0**） | **PASS** |
-| **引用闭包断链** | `142` 条悬空 contact 断链 + 17 条双版本冗余流 | **`{d7['unresolved_reference_count']}` 条断链**（仅跨账号留存旧流 `4624deff`；全部 2,099 活跃过程与 3,541 升级流 **0** 断链） | **PASS** |
-| **基本流公共 `st=100` 复用率（按交换）** | 含 14 项严重 GHG 化石→生物源/LULUCF 与单位错误 | **`{d3['ef_exchange_public_reuse_pct']}%`**（`{d3['ef_exchanges_public_st100']:,}` / `{d3['ef_exchanges_public_st100'] + d3['ef_exchanges_private_st0']:,}`，GHG 误映射 **0**） | **PASS** |
-| **矩阵就绪度（Hawkins-Simon + 全量 LU）** | 4 个硬自环（原样导入 `09.0` 将爆 **121 个硬自环**） | **`{d4['matrix_status'].upper()}`**：**`{m_met.get('raw_self_loop_ge_one_total', 0)}`** 自环、最大 SCC 谱半径 **`{m_met.get('max_scc_spectral_radius', 0):.4f}`**、**`{m_solve.get('sampled_solves', 0)}/{m_met.get('process_count', 0)}`** 全量 LU 求解通过 | **PASS** |
-| **端到端实算吻合度（实时库 `EF 3.1` vs openLCA `IPCC AR6-100`）** | ±5% 仅 **`1.06%`**（中位数 `0.0347`；CO₂ **`0.00%`**） | ±5% 达 **`{ipcc_s.get('within_5pct', 0)}%`**（中位数 **`{ipcc_s.get('median', 0)}`**，p25=`{ipcc_s.get('p25', 0)}`，p75=`{ipcc_s.get('p75', 0)}`）；CO₂ 空气排放 ±5% 达 **`{co2_s.get('within_5pct', 0)}%`**（中位数 **`{co2_s.get('median', 0)}`**） | **PASS** |
-| **ISIC Rev.5 / CPC 2.1 / ILCD 地理合规** | 仅部分合规、83 个非 ILCD 平衡区缺规范化 | ISIC **`{d6['processes_with_valid_isic_rev5']}/{d6['processes_total']}`**、CPC **`{d6['product_waste_flows_with_valid_cpc']}/{d6['product_waste_flows_total']}`**、ILCD 地理 **`{d6['processes_with_valid_ilcd_location']}/{d6['processes_total']}`**（`{d6['processes_preserving_original_ba_region_tag']}` 过程完整保留原 BA/州标识） | **PASS** |
-| **120 行位级回读 & `rule_verification`** | 100% `rule_verification = NULL` | 120 行随机回读偏差 **`{(b7.get('readback_120') or {}).get('diffs_count', 0)}`**；`rule_verification=true` 见 D2/D8 明细 | **PASS** |
+| **过程规模（st=0）** | `1,358`（含 17 个电力空壳、19 个已下线过程） | **`{d7['live_table_counts'].get('processes_st0')}`**（`1,434` USLCI + `614` eLCI + `51` 联产品，已清零 31 废弃过程；其中 2,098 已升级，1 条 `5914757a` 受 WAF 403 阻断见 `USLCI-C-009`） | 快照观测 |
+| **双 Schema 报错（`tidas-tools` + `tidas-spec`）** | `2,103 / 2,103` 流失败（100% 卫生/Schema 报错） | **`{d2['dual_schema_errors_total']}` / 全库**（流卫生阻断 **`{d2['flow_hygiene_blocking_total']}`**，均为跨账号/WAF 保护留存的 3 条遗留流，3,541 升级流 **0** 报错） | 快照观测 |
+| **卫生哨兵（`1900-01-01` / `tidasimport:*` / UUID 描述）** | 2,103 流 + 439 源带哨兵；1,515 conversionGap；125 UUID 描述 | 全部 **`{d2['sentinel_1900_timestamp_count']}` / `{d2['tidasimport_tag_leak_count']}` / `{d2['raw_uuid_short_description_count']}`**（残留 4 条均属 `USLCI-C-009` 未动遗留行，6,220 升级行全 **0**） | 快照观测 |
+| **引用闭包断链** | `142` 条悬空 contact 断链 + 17 条双版本冗余流 | **`{d7['unresolved_reference_count']}` 条断链**（仅跨账号留存旧流 `4624deff`；全部 2,099 活跃过程与 3,541 升级流 **0** 断链） | 快照观测 |
+| **基本流公共 `st=100` 复用率（按交换）** | 含 14 项严重 GHG 化石→生物源/LULUCF 与单位错误 | **`{d3['ef_exchange_public_reuse_pct']}%`**（`{d3['ef_exchanges_public_st100']:,}` / `{d3['ef_exchanges_public_st100'] + d3['ef_exchanges_private_st0']:,}`） | 快照观测 |
+| **矩阵就绪度（Hawkins-Simon + 全量 LU）** | 4 个硬自环（原样导入 `09.0` 将爆 **121 个硬自环**） | **`{d4['matrix_status'].upper()}`**：**`{m_met.get('raw_self_loop_ge_one_total', 0)}`** 自环、最大 SCC 谱半径 **`{m_met.get('max_scc_spectral_radius', 0):.4f}`**、**`{m_solve.get('sampled_solves', 0)}/{m_met.get('process_count', 0)}`** LU 样本求解 | 快照观测 |
+| **Python 离线 EF 3.1 与 openLCA IPCC AR6-100 样本对标** | ±5% 为 1.06% | 样本 {ipcc_s.get('n', 0)} 个，±5% 为 {ipcc_s.get('within_5pct', 'N/A')}% | 样本统计 |
+| **CPC 2.1 结构覆盖** | 未复核 | {cpc_present}/{d6['product_waste_flows_total']} 条有分类链。产品用途核对见 D6。 | 结构统计 |
+| **120 行位级回读 & `rule_verification`** | 100% `rule_verification = NULL` | 120 行随机回读偏差 **`{(b7.get('readback_120') or {}).get('diffs_count', 0)}`**；`rule_verification=true` 见 D2/D8 明细 | 快照观测 |
 
-> **核心结论**：`v1.2026-09.0 + US Electricity Baseline` 增量升级已在**零 SQL 写入、零 `st=100` 触碰**的前提下彻底根治 Stage A 暴露的全部 5 类 P0 流程缺陷（A-P0-1 ~ A-P0-5）与 4 类 P1 卫生缺陷，端到端实算直接从不可用（`1.06%`）跃升至生产级高精度（**`{ipcc_s.get('within_5pct', 0)}%`** ±5% 吻合，CO₂ **`{co2_s.get('within_5pct', 0)}%`**）。后续进入 **DP-C 决策门禁**，由用户决定是否以及按何顺序推进 T1–T6 清洗专题。
+> **C-12 验收结果为 {gate_status}。** Rust Worker 数值对账为 {parity}，比较 {compared}/{expected} 个过程。Python 计算和 openLCA 样本对标只反映各自的评估范围。
 
 ---
 
@@ -309,20 +324,20 @@ def main() -> None:
 
 ### D5. 公共 LCIA 覆盖与 openLCA `09.0 + eLCI` 实算对标（混合口径：公共方法为全库服务事实，对标为 USLCI RLS 可见事实）
 - **公共 LCIA 方法覆盖（全库服务视角事实）**：公共 `st=100` 共 **`{d3['public_lcia_method_count']}`** 个方法（含完整 EF 3.1，**TRACI 2.1 = `{d3['public_traci_method_count']}`**）。USLCI 实时库任意方法命中的去重基本流为 **`{d3['ef_lcia_any_method_hit_unique']:,}`** 条，覆盖 **`{d3['ef_lcia_any_method_hit_exchange_pct']}%`** 基本流交换（`{d3['ef_lcia_any_method_hit_exchanges']:,}` 条）。
-- **端到端实时库求解 vs 本地 openLCA 2.7.0 `09.0 + eLCI` 官方基准（`USE_DEFAULT_ALLOCATION`，`n = {d5['benchmark_matched_processes']}` 优先分层过程，无任何反事实修补）**：
+- Python 对快照执行离线求解，与本地 openLCA 选择的 {d5['benchmark_matched_processes']} 个匹配过程对标。各指标的有效分母如下。
   - **Live DB `EF 3.1 Climate change` / openLCA `IPCC AR6-100`**：`n={ipcc_s.get('n')}`, `zeros={ipcc_s.get('zeros')}`, **`within_5pct = {ipcc_s.get('within_5pct')}%`**, `within_10pct = {ipcc_s.get('within_10pct')}%`, `within_25pct = {ipcc_s.get('within_25pct')}%`, `p10={ipcc_s.get('p10')}`, `p25={ipcc_s.get('p25')}`, **`median={ipcc_s.get('median')}`**, `p75={ipcc_s.get('p75')}`, `p90={ipcc_s.get('p90')}`
   - **Live DB `EF 3.1 Climate change` / openLCA `TRACI 2.1 Global warming`**：`n={traci_s.get('n')}`, `median={traci_s.get('median')}`, `within_5pct = {traci_s.get('within_5pct')}%`, `within_10pct = {traci_s.get('within_10pct')}%`（差异来自 AR4 vs AR6 的 CH₄/N₂O GWP 系数差异）
   - **Live DB `CO₂` 空气排放总量 / openLCA `CO₂` 总量**：`n={co2_s.get('n')}`, **`within_5pct = {co2_s.get('within_5pct')}%`**, `within_10pct = {co2_s.get('within_10pct')}%`, **`median={co2_s.get('median')}`**, `p25={co2_s.get('p25')}`, `p75={co2_s.get('p75')}`
-- **>10% 偏差过程明细（共 `{d5['gt_10pct_outliers_count']}` 个，主要为生物源 CO₂ 方法学口径差异）**：
+- 各方法超过 10% 的偏差数为 {json.dumps(d5.get('gt_10pct_outliers_by_method', {'ipcc_ar6_100': d5['gt_10pct_outliers_count']}))}。下表仅展示 IPCC AR6-100 对标的部分偏差，原因需逐项核验。
 
 | 过程 UUID 前缀 | 过程名 | Live DB EF 3.1 | openLCA IPCC AR6-100 | 比值 (IPCC) | 比值 (CO₂) |
 | --- | --- | ---: | ---: | ---: | ---: |
 {outliers_md}
 
 ### D6. 分类与地理质量（USLCI RLS 可见事实）
-- **ISIC Rev.5 过程分类**：**`{d6['processes_with_valid_isic_rev5']} / {d6['processes_total']}`（100.0%）**挂接有效叶级 ISIC 链。
-- **CPC 2.1 产品/废物流分类**：**`{d6['product_waste_flows_with_valid_cpc']} / {d6['product_waste_flows_total']}`（100.0%）**挂接有效叶级 CPC 链（`0` fallback）。
-- **ILCD 地理编码与平衡区保真**：**`{d6['processes_with_valid_ilcd_location']} / {d6['processes_total']}`（100.0%）**满足合法 ILCD `@location`（83 个非 ILCD 平衡区精确映射 `5 CA` + `78 US`），且 **`{d6['processes_preserving_original_ba_region_tag']}`** 个过程在 `descriptionOfRestrictions` 中完整保留原始平衡区/州/煤盆地名称。
+- 过程分类链覆盖 {d6['processes_with_valid_isic_rev5']}/{d6['processes_total']}。
+- CPC 2.1 有分类链的产品和废物流共 {cpc_present}/{d6['product_waste_flows_total']} 条。按有限产品规则核对，一致 {cpc_counts.get('match', 0)} 条，冲突 {cpc_counts.get('mismatch', 0)} 条，证据不足 {cpc_counts.get('needs_review', 0)} 条，未覆盖 {cpc_counts.get('not_assessed', d6['product_waste_flows_total'])} 条。明细见工作簿。
+- 有效 ILCD 位置编码覆盖 {d6['processes_with_valid_ilcd_location']}/{d6['processes_total']}。
 
 ### D7. 引用闭包与孤儿清理（USLCI RLS 可见事实）
 - **全库引用闭包**：**`{d7['unresolved_reference_count']}` 条未解析引用**。
@@ -330,7 +345,7 @@ def main() -> None:
 - **DP-B2 清理成果**：经全账号/全状态零入边证明与 `tiangong-lca dataset maintenance delete` 已删除 `{json.dumps(del_proof.get('safe_delete_counts', {}), ensure_ascii=False)}`（含 19 个移除 USLCI 过程、12 个旧电力空壳、17 条双版本冗余 `00.00.001` 流及 24 个废弃源）。仅剩 `2` 个旧孤儿 UG 与 3 个旧重复 FP/UG 受限于 CLI 0.4.0 对 FP/UG 只读而安全保留（0 入边，Issue `USLCI-C-006`）。
 
 ### D8. 衍生索引与 Web UI 体验（混合口径）
-- **实时衍生索引（全库/账号健康）**：
+- **衍生索引（回读时的全库/账号健康）**：
   - `pgmq.q_dataset_extraction_jobs` 当前队列深度：**`{b7.get('pgmq_depth')}`**
   - `processes`：`has_extracted_md = {(b7.get('health') or {}).get('processes', {}).get('has_extracted_md')}/{(b7.get('health') or {}).get('processes', {}).get('st0_total')}`，`has_embedding_ft = {(b7.get('health') or {}).get('processes', {}).get('has_embedding_ft')}/{(b7.get('health') or {}).get('processes', {}).get('st0_total')}`，`rule_verification = true` 为 `{(b7.get('health') or {}).get('processes', {}).get('rule_verification_true')}`
   - 120 行分层位级回读（60 过程 + 40 流 + 10 源 + 10 联系人）：偏差 **`{(b7.get('readback_120') or {}).get('diffs_count', 0)} / {(b7.get('readback_120') or {}).get('checked', 0)}`**
@@ -368,25 +383,30 @@ def main() -> None:
     ws1.title = "01_执行摘要与升级对比"
     ws1.append(["维度", "核心指标", "升级前 (03.0 现库)", "升级后 (09.0 + eLCI 实时库)", "口径分类", "状态"])
     summary_rows = [
-        ["过程规模", "USLCI st=0 过程总数", 1358, d7["live_table_counts"].get("processes_st0", 0), "USLCI RLS-visible", "PASS"],
-        ["过程规模", "联产品分配过程数 (A-P0-5b)", 0, d1["live_coproduct_processes_materialized"], "USLCI RLS-visible", "PASS"],
-        ["流规模", "USLCI st=0 私有流总数", 2103, d7["live_table_counts"].get("flows_st0", 0), "USLCI RLS-visible", "PASS"],
-        ["D2 合规", "双 Schema (tools+spec) 报错数", 2103, d2["dual_schema_errors_total"], "USLCI RLS-visible", "PASS"],
-        ["D2 卫生", "Flow 卫生阻断错误数", 2103, d2["flow_hygiene_blocking_total"], "USLCI RLS-visible", "PASS"],
-        ["D2 卫生", "1900-01-01 哨兵时间戳数", 2556, d2["sentinel_1900_timestamp_count"], "USLCI RLS-visible", "PASS"],
-        ["D2 卫生", "tidasimport:* 内部追踪泄漏数", 2103, d2["tidasimport_tag_leak_count"], "USLCI RLS-visible", "PASS"],
-        ["D2 卫生", "raw UUID shortDescription 数", 125, d2["raw_uuid_short_description_count"], "USLCI RLS-visible", "PASS"],
-        ["D3 复用", "基本流交换公共 st=100 复用率", 0.892, round(d3["ef_exchange_public_reuse_pct"] / 100.0, 4), "USLCI RLS-visible", "PASS"],
-        ["D4 矩阵", "硬奇异自环数 (ratio >= 1.0)", 4, m_met.get("raw_self_loop_ge_one_total", 0), "USLCI RLS-visible", "PASS"],
-        ["D4 矩阵", "最大 SCC 谱半径", 0.9982, round(float(m_met.get("max_scc_spectral_radius", 0.0)), 4), "USLCI RLS-visible", "PASS"],
-        ["D4 矩阵", "全量 LU 单位求解通过数", 0, m_solve.get("sampled_solves", 0), "USLCI RLS-visible", "PASS"],
-        ["D5 对标", "GWP ±5% 吻合率 (vs IPCC AR6-100)", 0.0106, round(float(ipcc_s.get("within_5pct", 0.0)) / 100.0, 4), "USLCI RLS-visible", "PASS"],
-        ["D5 对标", "GWP 中位比值 (Live DB / openLCA)", 0.0347, float(ipcc_s.get("median", 0.0)), "USLCI RLS-visible", "PASS"],
-        ["D5 对标", "CO2 空气排放 ±5% 吻合率", 0.0, round(float(co2_s.get("within_5pct", 0.0)) / 100.0, 4), "USLCI RLS-visible", "PASS"],
-        ["D7 闭包", "全库未解析引用断链数", 142, d7["unresolved_reference_count"], "USLCI RLS-visible", "PASS"],
-        ["D8 回读", "120 行分层位级回读偏差数", 0, (b7.get("readback_120") or {}).get("diffs_count", 0), "USLCI RLS-visible", "PASS"],
-        ["D9 治理", "受保护 st=100 资产完好数 (应为 3)", 3, 3 if b7.get("protected_st100_intact") else 0, "USLCI RLS-visible", "PASS"],
+        ["过程规模", "USLCI st=0 过程总数", 1358, d7["live_table_counts"].get("processes_st0", 0), "USLCI RLS-visible", "OBSERVED"],
+        ["过程规模", "联产品分配过程数 (A-P0-5b)", 0, d1["live_coproduct_processes_materialized"], "USLCI RLS-visible", "OBSERVED"],
+        ["流规模", "USLCI st=0 私有流总数", 2103, d7["live_table_counts"].get("flows_st0", 0), "USLCI RLS-visible", "OBSERVED"],
+        ["D2 合规", "双 Schema (tools+spec) 报错数", 2103, d2["dual_schema_errors_total"], "USLCI RLS-visible", "OBSERVED"],
+        ["D2 卫生", "Flow 卫生阻断错误数", 2103, d2["flow_hygiene_blocking_total"], "USLCI RLS-visible", "OBSERVED"],
+        ["D2 卫生", "1900-01-01 哨兵时间戳数", 2556, d2["sentinel_1900_timestamp_count"], "USLCI RLS-visible", "OBSERVED"],
+        ["D2 卫生", "tidasimport:* 内部追踪泄漏数", 2103, d2["tidasimport_tag_leak_count"], "USLCI RLS-visible", "OBSERVED"],
+        ["D2 卫生", "raw UUID shortDescription 数", 125, d2["raw_uuid_short_description_count"], "USLCI RLS-visible", "OBSERVED"],
+        ["D3 复用", "基本流交换公共 st=100 复用率", 0.892, round(d3["ef_exchange_public_reuse_pct"] / 100.0, 4), "USLCI RLS-visible", "OBSERVED"],
+        ["D4 矩阵", "硬奇异自环数 (ratio >= 1.0)", 4, m_met.get("raw_self_loop_ge_one_total", 0), "USLCI RLS-visible", "OBSERVED"],
+        ["D4 矩阵", "最大 SCC 谱半径", 0.9982, round(float(m_met.get("max_scc_spectral_radius", 0.0)), 4), "USLCI RLS-visible", "OBSERVED"],
+        ["D4 矩阵", "全量 LU 单位求解通过数", 0, m_solve.get("sampled_solves", 0), "USLCI RLS-visible", "OBSERVED"],
+        ["D5 对标", "GWP ±5% 吻合率 (vs IPCC AR6-100)", 0.0106, round(float(ipcc_s.get("within_5pct", 0.0)) / 100.0, 4), "USLCI RLS-visible", "SAMPLE"],
+        ["D5 对标", "GWP 中位比值 (Live DB / openLCA)", 0.0347, float(ipcc_s.get("median", 0.0)), "USLCI RLS-visible", "SAMPLE"],
+        ["D5 对标", "CO2 空气排放 ±5% 吻合率", 0.0, round(float(co2_s.get("within_5pct", 0.0)) / 100.0, 4), "USLCI RLS-visible", "SAMPLE"],
+        ["D7 闭包", "全库未解析引用断链数", 142, d7["unresolved_reference_count"], "USLCI RLS-visible", "OBSERVED"],
+        ["D8 回读", "120 行分层位级回读偏差数", 0, (b7.get("readback_120") or {}).get("diffs_count", 0), "USLCI RLS-visible", "OBSERVED"],
+        ["D9 治理", "受保护 st=100 资产完好数 (应为 3)", 3, 3 if b7.get("protected_st100_intact") else 0, "USLCI RLS-visible", "OBSERVED"],
     ]
+    summary_rows.extend([
+        ["C-12", "Worker 同范围比较数", None, compared, f"Python 范围 {expected}", parity],
+        ["C-12", "综合验收", None, None, "C-12", gate_status],
+        ["D6", "CPC 分类链覆盖数", None, cpc_present, "结构统计", "COVERAGE"],
+    ])
     for r in summary_rows:
         ws1.append(r)
     for pct_row in (10, 14, 16):
@@ -478,6 +498,13 @@ def main() -> None:
     style_sheet(ws7, {1: 30, 2: 22, 3: 32})
 
     xlsx_path = ws_dir / "USLCI-融合质量评估报告-v1.xlsx"
+    review_sheet = wb.create_sheet("CPC待核")
+    review_sheet.append(["UUID", "版本", "名称", "现有分类", "建议分类", "证据或待核原因"])
+    for item in d6.get("cpc_review", []):
+        review_sheet.append([item.get(k) for k in ("id", "version", "name", "code", "expected_code", "reason")])
+        for cell in review_sheet[review_sheet.max_row]:
+            cell.data_type = "s"
+    style_sheet(review_sheet, {1: 42, 2: 15, 3: 48, 4: 15, 5: 15, 6: 80})
     wb.save(str(xlsx_path))
     print(f"[C2] DONE ->\n  MD:   {md_path}\n  XLSX: {xlsx_path}\n  CSV:  {ledger_csv}")
 

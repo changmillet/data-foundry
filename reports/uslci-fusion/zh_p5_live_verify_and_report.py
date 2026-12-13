@@ -35,6 +35,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import _common  # noqa: E402
+import zh_p3b_semantic_qa_deepseek as semantic_qa  # noqa: E402
 from zh_p1_snapshot_and_profile import CAUSAL_TABLES, EXCLUDED_LEGACY_KEYS, EXPECTED_ACTIVE_COUNTS  # noqa: E402
 
 EXPECTED_ST0_TOTAL = {
@@ -63,6 +64,13 @@ def main() -> int:
     manifest = json.loads((prof_dir / "active_scope_manifest.json").read_text(encoding="utf-8"))
     p3_rep = json.loads((qa_dir / "p3_verification_report.json").read_text(encoding="utf-8"))
     p3b_rep = json.loads((qa_dir / "p3b_semantic_qa_100.json").read_text(encoding="utf-8"))
+    quality = p3b_rep.get("quality_targets") or {"status": "INCOMPLETE"}
+
+    def target_result(metric: str) -> str:
+        if quality.get("status") not in ("PASS", "BELOW_TARGET"):
+            return "INCOMPLETE"
+        return "BELOW_TARGET" if metric in quality["below_target"] else "PASS"
+
     bench_path = prof_dir / "concurrency_benchmark.json"
     bench_rep = json.loads(bench_path.read_text(encoding="utf-8")) if bench_path.is_file() else {}
 
@@ -218,7 +226,9 @@ def main() -> int:
         ),
         "G5_stratified_120_bit_exact_readback": (checked == 120 and matched == 120),
         "G6_p3_offline_and_sdk_zero_failures": int(p3_rep.get("total_gate_failures", 1)) == 0,
-        "G7_p3b_deepseek_qa_zero_defects": int(p3b_rep.get("defect_count", 1)) == 0 and int(p3b_rep.get("reviewed_count", 0)) >= 100,
+        "G7_p3b_deepseek_qa_zero_defects": semantic_qa.review_current(
+            p3b_rep, semantic_qa.sample_cards(zh_dir), semantic_qa.assembled_digest(zh_dir)
+        ),
         "G8_readonly_verification_zero_mutations": zero_mut["status"] == "PASS_ZERO_USLCI_MUTATIONS",
     }
 
@@ -244,7 +254,7 @@ def main() -> int:
         "p3_verification": p3_rep,
         "p3b_deepseek_qa": {
             k: p3b_rep.get(k)
-            for k in ("reviewer_engine", "sample_size", "reviewed_count", "verdict_counts", "avg_naturalness_1_to_5", "avg_accuracy_1_to_5", "defect_count")
+            for k in ("quality_targets", "reviewer_engine", "sample_size", "reviewed_count", "verdict_counts", "avg_naturalness_1_to_5", "avg_accuracy_1_to_5", "defect_count")
         },
         "hard_gates": gates,
         "all_hard_gates_pass": all(gates.values()),
@@ -262,7 +272,7 @@ def main() -> int:
         "- **关联任务**：`tiangong-lca/foundry#349`（前置升级 `tiangong-lca/foundry#345`）",
         "- **治理与通道边界**：严格限定 `user_id = 5c784552-09a5-43dc-b704-b96ed3239ecd`、`state_code = 0`；**零 SQL 写库**、零 `state_code` 晋升、零 `st=100` 或跨账号修改；非 `zh` 字段 100% 字节级不可变。",
         "- **数据口径声明**：表级存量、双语覆盖与位级回读为 **USLCI RLS 可见事实**；`pgmq` 全局队列深度为 **全库服务视角事实**。",
-        f"- **实库硬门禁总结论**：**`{sum(gates.values())}/{len(gates)}` PASS**",
+        f"- 符合硬门禁 {sum(gates.values())}/{len(gates)} 项，抽审均分目标状态为 {quality['status']}。",
         "",
         "## 一、全库实时核验总览（6 张实体表，6,234 条活跃本地化实体）",
         "",
@@ -311,6 +321,7 @@ def main() -> int:
         "",
         "## 五、Phase 3B 独立跨模型语义抽审（本机 DeepSeek Harness `deepseek-v41`，`n = 100`）",
         "",
+        f"- 评分目标（自然度 ≥4.5，准确度 ≥4.6） `{quality['status']}`。缺陷数单独统计。",
         f"- **审校引擎**：`{p3b_rep.get('reviewer_engine', 'deepseek-harness:deepseek-v41')}`",
         f"- **样本规模**：`{p3b_rep.get('reviewed_count', 0)}` / `{p3b_rep.get('sample_size', 100)}`（覆盖全部 6 张表及主要 ISIC 行业）",
         f"- **去直译自然度均分**：**`{p3b_rep.get('avg_naturalness_1_to_5', 'N/A')} / 5.0`**",
@@ -344,8 +355,8 @@ def main() -> int:
         for gk, gv in gates.items():
             ws1.append([gk, str(gv), "PASS" if gv else "FAIL"])
         ws1.append(["Stratified_Bit_Exact_Readback", f"{matched}/{checked}", "PASS" if matched == 120 else "FAIL"])
-        ws1.append(["DeepSeek_QA_Avg_Naturalness", p3b_rep.get("avg_naturalness_1_to_5"), "PASS"])
-        ws1.append(["DeepSeek_QA_Avg_Accuracy", p3b_rep.get("avg_accuracy_1_to_5"), "PASS"])
+        ws1.append(["DeepSeek_QA_Avg_Naturalness", p3b_rep.get("avg_naturalness_1_to_5"), target_result("naturalness")])
+        ws1.append(["DeepSeek_QA_Avg_Accuracy", p3b_rep.get("avg_accuracy_1_to_5"), target_result("accuracy")])
         ws1.append(["Exchange_Bilingual_Rate_Pct", ex_stats.get("bilingual_pct"), "PASS"])
 
         ws2 = wb.create_sheet("Table_Census_and_Gates")

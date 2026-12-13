@@ -980,7 +980,7 @@ def run_sim_all_and_export(
     st: dict[str, Any],
     *,
     attributions: dict[str, dict[str, Any]] | None = None,
-    worker_cc_scores: dict[str, float] | None = None,
+    worker_parity_file: str | None = None,
 ) -> dict[str, Any]:
     """Run full-graph Sim-All verification on post-Round-2 state and compare side-by-side vs Round-1!"""
     cleaned_flows = st["cleaned_flows"]
@@ -1382,6 +1382,10 @@ def run_sim_all_and_export(
     orphan_dec_sha = hashlib.sha256(orphan_dec_csv.read_bytes()).hexdigest()
 
     # C-12: Mechanical Release QA Redlines
+    context = p3.worker_context(cleaned_procs, cf_lookup, platform_ff)
+    worker_cc_scores = (
+        verify.load_worker_scores(worker_parity_file, expected_context=context) if worker_parity_file else None
+    )
     r2_release_qa_redlines = {
         "dual_direction_elementary_flows": verify.audit_dual_direction_elementary_flows(
             list(cleaned_procs.values()),
@@ -1400,7 +1404,7 @@ def run_sim_all_and_export(
             cc_bench_records_unchanged,
             threshold_pct=10.0,
             attributions=attributions,
-            require_nonempty=bool(cc_bench_records_unchanged),
+            require_nonempty=True,
         ),
         "stale_multiversion_st100": p3.evaluate_bafu_stale_multiversion_st100(
             st.get("pub_ef_st100_rows") or [],
@@ -1419,6 +1423,7 @@ def run_sim_all_and_export(
         ),
     }
 
+    r2_release_qa_redlines["worker_solver_parity"]["context"] = context
     result = {
         "generated_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "elapsed_seconds": round(time.time() - st["r2_t0"], 1),
@@ -1482,12 +1487,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--fail-on-qa-redlines", action="store_true")
     args = ap.parse_args(argv)
     attributions = json.loads(Path(args.attribution_file).read_text(encoding="utf-8")) if args.attribution_file else None
-    worker_scores = json.loads(Path(args.worker_parity_file).read_text(encoding="utf-8")) if args.worker_parity_file else None
     st = build_round2_state()
-    res = run_sim_all_and_export(st, attributions=attributions, worker_cc_scores=worker_scores)
+    res = run_sim_all_and_export(st, attributions=attributions, worker_parity_file=args.worker_parity_file)
     if args.fail_on_qa_redlines:
         redlines = res["sim_all"]["release_qa_redlines"]
-        if any(block.get("status") == "FAIL" for block in redlines.values()):
+        if any(block.get("status") != "PASS" for block in redlines.values()):
             return 1
     return 0
 
