@@ -207,6 +207,8 @@ def parse_medium_and_sub(cat_str: str, flow_name: str = "") -> tuple[str, str]:
             return "resource", "ground"
         return "resource", "unspecified"
     if "air" in sl:
+        if re.search(r"\bindoors?\b", sl):
+            return "air", "indoor"
         if "stratosphere" in sl or "very high" in sl:
             return "air", "stratosphere"
         if "urban" in sl and "non-urban" not in sl and "non urban" not in sl:
@@ -314,7 +316,11 @@ _LONG_TERM = re.compile(r"\blong[\s_-]*term\b", re.IGNORECASE)
 
 
 def identity_conflict(src_name: str, src_cat: str, src_cas: str, cand: Mapping[str, Any]) -> str:
-    """Do not infer a different emission horizon or override conflicting identifiers by name."""
+    """Preserve compartment, emission horizon and chemical identifier evidence."""
+    source_indoor = parse_medium_and_sub(src_cat) == ("air", "indoor")
+    target_indoor = parse_medium_and_sub(str(cand.get("cls_str") or "")) == ("air", "indoor")
+    if source_indoor != target_indoor:
+        return "indoor_air_mismatch"
     target_cas = clean_cas(cand.get("cas"))
     source_cas = clean_cas(src_cas)
     if source_cas and target_cas and target_cas != source_cas:

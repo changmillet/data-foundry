@@ -28,6 +28,7 @@ for _path in (str(_SCRIPT_DIR), str(_REPORTS_DIR)):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 import _common  # noqa: E402
+from b4_elementary_flow_resolver import identity_conflict  # noqa: E402
 from _fusion_lib.env import build_llm_subprocess_env  # noqa: E402
 
 PROPOSE_RULES = """You are an expert LCA elementary flow curator matching USLCI/FEDEFL elementary flows to public ILCD/EF 3.1 canonical flows.
@@ -39,7 +40,8 @@ STRICT RULES (FAIL CLOSED — when in doubt, return null):
 3. NEVER map a distinct isomer or substituted derivative to a different compound (e.g., "Perylene" != "benzo[g,h,i]perylene", "Dibenzo[a,h]pyrene" != "pyrene", "Zeta-Cypermethrin" vs "cypermethrin": stereoisomer-enriched mixture vs racemic -> reject unless CAS/substance is genuinely identical).
 4. TRUE MATCHES include: US/UK spelling variants ("Sulfur"=="Sulphur", "Aluminum"=="Aluminium"), word-order inversions ("Aromatic hydrocarbons"=="Hydrocarbons, aromatic"), exact chemical synonyms/IUPAC names ("Total suspended solids"=="Suspended solids, unspecified", "BOD5"=="Biological Oxygen Demand (BOD)", "Dinitrogen monoxide"=="Nitrous oxide"), or exact same CAS+substance.
 5. NEVER cross fossil vs biogenic vs land-use-change, and NEVER cross air/water/soil/resource media.
-6. Only pick an ID that appears VERBATIM in that item's `top_candidates`!
+6. Keep indoor air distinct from unspecified and outdoor air in both directions. Source names alone do not establish an indoor compartment.
+7. Only pick an ID that appears VERBATIM in that item's `top_candidates`!
 
 Return ONLY a valid JSON array (no markdown fences) of objects:
 [{"source_flow_id": "...", "canonical_id": "<uuid or null>", "confidence": "high|medium|low", "reason": "concise rationale"}]
@@ -52,6 +54,7 @@ REJECT (`"approve": false`) any:
 - element vs oxide/compound/ion-salt (e.g. "Beryllium compounds" vs "beryllium (ii)" if stoichiometric metal-basis equivalence is unproven; "Cadmium compounds" vs "cadmium"; "Cyanide compounds" vs "cyanide"),
 - different PAH / isomer / derivative / distinct CAS number representing a different molecule,
 - fossil vs biogenic vs land-use-change mismatch,
+- indoor air vs unspecified or outdoor air in either direction,
 - any ambiguity.
 
 Return ONLY a valid JSON array (no markdown fences) of objects:
@@ -158,8 +161,25 @@ def main() -> None:
     ws = _common.resolve_workspace_dir()
     res_dir = ws / "b4_resolution"
     queue_path = res_dir / "ef_ai_review_queue.jsonl"
-    raw_items = [json.loads(l) for l in queue_path.open("r", encoding="utf-8") if l.strip()]
-    todo_all = [x for x in raw_items if x.get("top_candidates")]
+    # B3 verifies the complete on-disk question. Limit eligibility to its original
+    # first six candidates, even when the current guard removes a stale entry.
+    eligible = {}
+    todo_all = []
+    with queue_path.open(encoding="utf-8") as queue:
+        for line in queue:
+            if not line.strip():
+                continue
+            item = json.loads(line)
+            candidates = [
+                cand for cand in (item.get("top_candidates") or [])[:6]
+                if cand.get("cls_str") and not identity_conflict(
+                    str(item.get("source_name") or ""), str(item.get("source_category") or ""),
+                    str(item.get("source_cas") or ""), cand,
+                )
+            ]
+            if candidates:
+                eligible[item["source_flow_id"]] = candidates
+                todo_all.append(item)
     if args.max_items > 0:
         todo_all = todo_all[: args.max_items]
 
@@ -172,12 +192,21 @@ def main() -> None:
     # Load existing resumable proposals
     proposals_by_id: dict[str, dict[str, Any]] = {}
     if propose_cache.is_file():
-        for l in propose_cache.open("r", encoding="utf-8"):
+        for l in propose_cache.read_text(encoding="utf-8").splitlines():
             if l.strip():
                 r = json.loads(l)
                 sid = r["source_flow_id"]
-                if sid in item_by_id and r.get("review_key") == review_key(item_by_id[sid]):
-                    proposals_by_id[sid] = r
+                item = item_by_id.get(sid)
+                if not item or r.get("review_key") != review_key(item):
+                    continue
+                # The key covers the question. Validate the cached answer against the same shortlist.
+                if r.get("canonical_id") and not any(
+                    c["id"] == r["canonical_id"] and c["version"] == r.get("canonical_version")
+                    and c["base_name"] == r.get("canonical_name")
+                    for c in eligible[sid]
+                ):
+                    continue
+                proposals_by_id[sid] = r
 
     # Engine 1: Codex batches
     pending = [x for x in todo_all if x["source_flow_id"] not in proposals_by_id]
@@ -200,7 +229,7 @@ def main() -> None:
                         "classification": c["cls_str"],
                         "lcia_hits": c["lcia_hits"],
                     }
-                    for c in x["top_candidates"][:6]
+                    for c in eligible[x["source_flow_id"]]
                 ],
             }
             for x in batch
@@ -208,7 +237,7 @@ def main() -> None:
         prompt = PROPOSE_RULES + "\n\nITEMS:\n" + json.dumps(compact, ensure_ascii=False)
         out_txt = call_codex(prompt, work_dir / f"codex_batch_{b_idx}.txt")
         rows = extract_json_array(out_txt)
-        cand_map = {x["source_flow_id"]: {c["id"]: c for c in x["top_candidates"][:6]} for x in batch}
+        cand_map = {x["source_flow_id"]: {c["id"]: c for c in eligible[x["source_flow_id"]]} for x in batch}
         with propose_cache.open("a", encoding="utf-8") as fh:
             for r in rows:
                 sid = str(r.get("source_flow_id") or "").lower()
@@ -233,7 +262,7 @@ def main() -> None:
     # Engine 2: Claude adversarial audit of every proposed canonical_id != null
     audits_by_id: dict[str, dict[str, Any]] = {}
     if audit_cache.is_file():
-        for l in audit_cache.open("r", encoding="utf-8"):
+        for l in audit_cache.read_text(encoding="utf-8").splitlines():
             if l.strip():
                 r = json.loads(l)
                 sid = r["source_flow_id"]
@@ -254,7 +283,7 @@ def main() -> None:
         compact = []
         for p in batch:
             src = item_by_id[p["source_flow_id"]]
-            cand = next((c for c in src["top_candidates"] if c["id"] == p["canonical_id"]), {})
+            cand = next((c for c in eligible[p["source_flow_id"]] if c["id"] == p["canonical_id"]), {})
             compact.append({
                 "source_flow_id": p["source_flow_id"],
                 "source_name": src["source_name"],
