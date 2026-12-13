@@ -457,6 +457,7 @@ export function createTask(
               descriptorFile: boundPath(repairSelection.scientific),
               actorId: context.actorId!,
               selectedFiles: context.inputs.map((input) => input.path),
+              selectedFacts: context.inputs,
               excludedRuntimeRoots: [
                 context.workspaceRoot,
                 context.cacheRoot,

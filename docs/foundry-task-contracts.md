@@ -28,14 +28,14 @@ checkPaths:
   - specs/schemas/execution-context.schema.json
   - specs/import-profiles.json
   - tasks/**
-lastReviewedAt: 2026-12-07
-lastReviewedCommit: 221c53d1c63d4e18b6f78eb66f47f7f422828f9a
+lastReviewedAt: 2026-12-14
+lastReviewedCommit: a3bbd72cbd23b16b7af25cff583614b836e25bcb
 related:
   - AGENTS.md
   - WORKFLOW.md
   - docs/runtime-skill-management.md
   - specs/import-profiles.json
-lastReviewedNote: "Foundry #361: reviewed replacing inline path containment in foundry-execution-admission.ts with shared inside(); persisted task registration, evidence snapshots, and recovery boundaries remain unchanged."
+lastReviewedNote: "Foundry #392 reviewed scientific repair. Restored byte-identical repair selection parsing and bound the v2 summary to full task evidence."
 ---
 
 # Foundry Task Contracts
@@ -75,6 +75,8 @@ Installing or verifying `@tiangong-lca/foundry` does not create, migrate or rela
 ```
 
 Workspace registration retains the complete intended job/source/profile/seed metadata and a content digest. The task-local copies must match it. Account intent and approved grants also have separate immutable workspace registrations. These records contain no passwords, access tokens or session contents.
+
+Repair job deserialization preserves the registered field order, including `predecessor` before the optional `scientific` path. Publication continues to compare exact job bytes. A scientific v2 scope retains both full Worker file facts plus the exact first-line byte count and digest and the frozen baseline digest. The task verifies those facts again when loading evidence for approval and recovery. A retained summary cannot replace the original reviewed files.
 
 The optional task-start brief belongs to the immutable facade request revision. It keeps bounded original user wording, goal, intended use, scope, deliverables, user constraints and distinct AI assumptions. An absent brief remains absent in older v1 fingerprints. It is projected for the caller and semantic authoring as task context, but it is not a selected data source, a scientific proof, or an authorization grant.
 

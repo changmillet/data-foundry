@@ -10,7 +10,7 @@ import {
   assertScientificRepairDiagnosticReport,
 } from "../../src/lib/foundry-scientific-repair.ts";
 import { captureFoundryInput } from "../../src/lib/foundry-runtime-context.ts";
-import { sha256Json } from "../../src/lib/identity-preflight-proof.ts";
+import { sha256Json, sha256Text } from "../../src/lib/identity-preflight-proof.ts";
 
 type Json = Record<string, unknown>;
 const actor = "agent/scientific-author";
@@ -171,6 +171,7 @@ function fixture(t: TestContext) {
     changes,
     review,
     workerInput,
+    workerReport,
     update,
     refresh,
   };
@@ -322,4 +323,102 @@ test("scientific field coverage preserves escaped pointers, absent/null distinct
   assert.deepEqual(scientificRepairChanges({ "a/b": 1 }, { "a/b": 2 }), ["/a~1b"]);
   assert.deepEqual(scientificRepairChanges({ a: null }, {}), ["/a"]);
   assert.deepEqual(scientificRepairChanges({ a: [1] }, { a: [1, 2] }), ["/a/1"]);
+});
+
+test("framed registration requires both complete selected files, reviewer coverage and safe native counts", (t) => {
+  const f = fixture(t);
+  const initial = readScientificRepairEvidence(f.options);
+  const v1 = JSON.parse(fs.readFileSync(f.workerInput, "utf8"));
+  const line = (value: unknown) => JSON.stringify(value) + "\n";
+  const frozen =
+    line({ actor_user_id: owner, documents: [], models: [] }) + line(v1.baseline.documents[0]);
+  const baseline_sha256 = sha256Text(frozen);
+  fs.writeFileSync(
+    f.workerInput,
+    line("worker.provider-impact.input.v2") +
+      line({
+        mode: "matrix_only",
+        expected_worker_sha256: initial.runtime.executable.sha256,
+        document_count: 1,
+        model_count: 0,
+        overlay_count: 1,
+        baseline_sha256,
+      }) +
+      frozen +
+      line(v1.overlays[0]),
+  );
+  const payload = "[]\n{}\n{}\n";
+  const unsigned = {
+    schema_version: "worker.provider-impact.report.v2",
+    mode: "matrix_only",
+    status: "diagnostic_complete",
+    input_sha256: captureFoundryInput(f.workerInput).sha256,
+    baseline_sha256,
+    runtime: { worker_binary_sha256: initial.runtime.executable.sha256 },
+    operation_counts: {
+      matrix_assemblies: 2,
+      factorizations: 0,
+      unit_solves: 0,
+      database_queries: 0,
+      queue_writes: 0,
+      object_store_operations: 0,
+    },
+    scope: {
+      kind: "supplied_finite_universe",
+      frozen_selection_contract: "worker.provider-impact.frozen-census.v1",
+      online_census_verified: false,
+      online_effective_selection_verified: false,
+      scientific_qualified: false,
+      save_admitted: false,
+      publication_qualified: false,
+    },
+    after: { blocker_count: 0, unresolved_balance_count: 0 },
+    payload_sha256: sha256Text(payload),
+    payload_bytes: Buffer.byteLength(payload),
+  };
+  const summary = line({ ...unsigned, report_sha256: sha256Json(unsigned) });
+  fs.writeFileSync(f.workerReport, summary + payload);
+  f.update(f.descriptorFile, (row) => {
+    row.schema = "tiangong-foundry.scientific-repair.v2";
+  });
+  f.refresh("worker_input", f.workerInput);
+  f.refresh("worker_report", f.workerReport);
+  const options = () => ({
+    ...f.options,
+    selectedFacts: f.options.selectedFiles.map((file) => captureFoundryInput(file)),
+  });
+  assert.throws(() => readScientificRepairEvidence(f.options), /registered task input/u);
+  assert.throws(() => readScientificRepairEvidence(options()), /Independent scientific review/u);
+  const bind = (onlySummary: boolean) => {
+    f.update(f.review, (row) => {
+      for (const item of row.reviewed_artifacts as Json[]) {
+        if (item.artifact_id !== "worker_input" && item.artifact_id !== "worker_report") continue;
+        const fact = captureFoundryInput(
+          item.artifact_id === "worker_input" ? f.workerInput : f.workerReport,
+        );
+        const compact = onlySummary && item.artifact_id === "worker_report";
+        item.sha256 = compact ? sha256Text(summary) : fact.sha256;
+        item.bytes = compact ? Buffer.byteLength(summary) : fact.bytes;
+      }
+    });
+    f.refresh("review", f.review);
+  };
+  bind(true);
+  assert.throws(() => readScientificRepairEvidence(options()), /Independent scientific review/u);
+  bind(false);
+  const selection = options();
+  const evidence = readScientificRepairEvidence(selection);
+  assert.equal(evidence.framed?.summary.sha256, sha256Text(summary));
+  assert.equal(evidence.worker_report.sha256, sha256Text(summary + payload));
+  for (const after of [
+    {},
+    { blocker_count: 1, unresolved_balance_count: 0 },
+    { blocker_count: 0, unresolved_balance_count: 1 },
+  ])
+    assert.throws(
+      () => assertScientificRepairDiagnosticReport({ ...unsigned, after }, evidence),
+      /exact matrix-only output/u,
+    );
+  fs.writeFileSync(f.workerReport, summary + payload.replace("[]", "{}"));
+  assert.throws(() => readScientificRepairEvidence(selection), { code: "input_changed" });
 });

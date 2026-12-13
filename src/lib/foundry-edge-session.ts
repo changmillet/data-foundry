@@ -25,15 +25,23 @@ export function foundryEdgeProjectOrigin(value: string): string {
   return url.origin;
 }
 
+export const censusPageLimit = 8 * 1024 * 1024;
+
+export class CensusPageTooLarge extends FoundryContextError {
+  readonly observedBytes: number;
+  constructor(bytes: number) {
+    super("repair_census_read_invalid", "Repair census page exceeds 8 MiB.");
+    this.observedBytes = bytes;
+  }
+}
+
 async function readCensusPageBody(response: Response): Promise<string> {
-  const limit = 8 * 1024 * 1024;
-  const tooLarge = () =>
-    new FoundryContextError("repair_census_read_invalid", "Repair census page exceeds 8 MiB.");
+  const limit = censusPageLimit;
   if (!response.body)
     throw new FoundryContextError("repair_census_read_invalid", "Repair census page is empty.");
   if (Number(response.headers.get("content-length")) > limit) {
     await response.body.cancel();
-    throw tooLarge();
+    throw new CensusPageTooLarge(0);
   }
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -43,7 +51,7 @@ async function readCensusPageBody(response: Response): Promise<string> {
       const { done, value } = await reader.read();
       if (done) break;
       length += value.byteLength;
-      if (length > limit) throw tooLarge();
+      if (length > limit) throw new CensusPageTooLarge(length);
       chunks.push(value);
     }
   } finally {

@@ -1,7 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { createFoundryEdgeActor } from "./foundry-edge-session.ts";
+import { framedInputBinding } from "./foundry-repair-provider-frames.ts";
+import {
+  CensusPageTooLarge,
+  censusPageLimit,
+  createFoundryEdgeActor,
+} from "./foundry-edge-session.ts";
 import type { FoundryAuthentication } from "./foundry-runtime-identity.ts";
 import type { QualifiedFoundryRuntime } from "./foundry-runtime-qualification.ts";
 import { FoundryContextError, type FoundryRuntimeContext } from "./foundry-runtime-context.ts";
@@ -41,8 +46,9 @@ type Reader = (query: FoundryRepairCensusQuery) => Promise<FoundryRepairCensusPa
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const version = /^[0-9]{2}\.[0-9]{2}\.[0-9]{3}$/u;
 const maximumRows = 100_000;
-const maximumBytes = 64 * 1024 * 1024;
-const maximumTransferBytes = 1024 * 1024 * 1024;
+const MiB = 1024 * 1024;
+const originalLimits = { transfer: 1024 * MiB, projection: 64 * MiB, exact: 64 * MiB };
+const framedLimits = { transfer: 4096 * MiB, projection: 256 * MiB, exact: 1536 * MiB };
 type Row = Record<string, unknown>;
 type Directory = { process: Map<string, Row>; model: Map<string, Row>; flow: Map<string, Row> };
 interface CensusObservation {
@@ -201,9 +207,12 @@ function directoryRow(type: "process" | "model" | "flow", row: Row): Row {
   ]);
   return { ...common, declared_type: typeof declared === "string" ? declared.trim() : null };
 }
-function digest(rows: Map<string, Row>): string {
+function digest(rows: Map<string, Row | string>): string {
   const hash = createHash("sha256");
-  for (const key of [...rows.keys()].sort()) hash.update(`${key}\0${sha256Json(rows.get(key))}\n`);
+  for (const key of [...rows.keys()].sort()) {
+    const row = rows.get(key);
+    hash.update(key + "\0" + (typeof row === "string" ? row : sha256Json(row)) + "\n");
+  }
   return hash.digest("hex");
 }
 function directoryDigest(directory: Directory): string {
@@ -336,7 +345,11 @@ export async function readFoundryRepairCensus(
   observe?: (observation: CensusObservation) => void,
 ) {
   if (!uuid.test(actor)) reject("Repair census requires an explicit actor UUID.");
+  const binding = framedInputBinding(workerInput);
+  if (binding && !observe) reject("Framed census requires a streaming evidence sink.");
   const baseline = workflowObject(workerInput.baseline);
+  if (binding && baseline.actor_user_id !== actor)
+    reject("Framed census must use the frozen actor.");
   const documents = array(baseline.documents)
     .map(workflowObject)
     .map((item) => ({ ...item }));
@@ -386,11 +399,31 @@ export async function readFoundryRepairCensus(
     exactBytes = 0,
     readPages = 0;
   const observations: CensusObservation[] = [];
-  const query = async (input: FoundryRepairCensusQuery) => {
-    const page = await read(input);
-    transferredBytes += Buffer.byteLength(page.raw);
-    if (transferredBytes > maximumTransferBytes)
-      reject("Repair census transfer exceeds its 1 GiB scan bound.");
+  const budget = binding ? framedLimits : originalLimits;
+  const charge = (bytes: number) => {
+    transferredBytes += bytes;
+    if (transferredBytes > budget.transfer)
+      reject("Repair census transfer exceeds its scan bound.");
+  };
+  const limits = new Map<string, number>();
+  const query = async (
+    request: FoundryRepairCensusQuery,
+  ): Promise<{ rows: Row[]; total: number }> => {
+    const key = request.table + (request.projection ? "-directory" : "-exact");
+    const input = { ...request, limit: Math.min(request.limit, limits.get(key) ?? 100) };
+    let page: FoundryRepairCensusPage;
+    try {
+      page = await read(input);
+      const size = Buffer.byteLength(page.raw);
+      if (size > censusPageLimit) throw new CensusPageTooLarge(size);
+      charge(size);
+    } catch (error) {
+      if (!binding || !(error instanceof CensusPageTooLarge) || input.limit === 1) throw error;
+      charge(error.observedBytes);
+      // Only retry a bounded read, never advance past an oversized page.
+      limits.set(key, Math.floor(input.limit / 2));
+      return query(request);
+    }
     const parsed = records(page, input);
     const type = Object.entries(tables).find(
       ([, table]) => table === input.table,
@@ -401,9 +434,9 @@ export async function readFoundryRepairCensus(
     const retained = input.projection ? JSON.stringify(rows) : page.raw;
     if (input.projection) projectionBytes += Buffer.byteLength(retained);
     else exactBytes += Buffer.byteLength(retained);
-    if (projectionBytes > maximumBytes || exactBytes > maximumBytes)
+    if (projectionBytes > budget.projection || exactBytes > budget.exact)
       reject(
-        "Repair census compact projections or selected family evidence exceed their 64 MiB bound.",
+        "Repair census compact projections or selected family evidence exceed their transport bound.",
       );
     const observation = {
       query: input,
@@ -415,12 +448,13 @@ export async function readFoundryRepairCensus(
     else observations.push(observation);
     return { rows, total: parsed.total };
   };
-  const scan = async (
+  const scan = async <T>(
     type: "process" | "model" | "flow",
     projection: boolean,
+    retain: (row: Row, key: string) => T,
     ids?: readonly string[],
   ) => {
-    const found = new Map<string, Row>();
+    const found = new Map<string, T>();
     const groups = ids
       ? Array.from({ length: Math.ceil(ids.length / 100) }, (_, index) =>
           ids.slice(index * 100, (index + 1) * 100),
@@ -455,7 +489,7 @@ export async function readFoundryRepairCensus(
             )
               reject("Repair census contains unordered, duplicate or out-of-scope rows.");
             prior = key;
-            found.set(key, row);
+            found.set(key, retain(row, key));
             if (found.size > maximumRows)
               reject("Repair census combined visibility scope exceeds 100000 rows.");
           }
@@ -467,49 +501,57 @@ export async function readFoundryRepairCensus(
     return found;
   };
   const directory = async (): Promise<Directory> => ({
-    process: await scan("process", true),
-    model: await scan("model", true),
-    flow: await scan("flow", true),
+    process: await scan("process", true, (row) => row),
+    model: await scan("model", true, (row) => row),
+    flow: await scan("flow", true, (row) => row),
   });
-  const match = (type: DatasetType, actual: Map<string, Row>) => {
-    const selected = expected.get(type) ?? new Map();
+  // Verify every full body while its page is resident. Preserve the original
+  // sorted per-row digest without keeping a second copy of the entire family.
+  const match = async (type: "process" | "model", ids: readonly string[]) => {
+    const selected = expected.get(type) ?? new Map<string, Row>();
+    const actual = await scan(
+      type,
+      false,
+      (row, key) => {
+        const item = selected.get(key);
+        if (!item) reject(`Repair census ${type} membership differs from the frozen family.`);
+        if (
+          [
+            "id",
+            "version",
+            "user_id",
+            "state_code",
+            "json",
+            ...(type === "process" ? ["model_id", "model_version", "team_id", "review_id"] : []),
+          ].some((field) => !Object.hasOwn(row, field))
+        )
+          reject(
+            "Repair census response omitted required content, ownership, state or lineage fields.",
+          );
+        if (
+          !visible(row, actor) ||
+          (row.user_id ?? null) !== (item.user_id ?? null) ||
+          row.state_code !== item.state_code ||
+          sha256Json(row.json) !== sha256Json(item.document)
+        )
+          reject(`Repair census ${type} content, owner or state changed.`);
+        if (
+          type === "process" &&
+          ["model_id", "model_version", "team_id", "review_id"].some(
+            (field) => (row[field] ?? null) !== (item[field] ?? null),
+          )
+        )
+          reject("Repair census Process model lineage or collaboration metadata changed.");
+        return sha256Json(row);
+      },
+      ids,
+    );
     if (actual.size !== selected.size)
       reject(`Repair census ${type} membership differs from the frozen family.`);
-    for (const [key, item] of selected) {
-      const row = actual.get(key);
-      if (
-        row &&
-        [
-          "id",
-          "version",
-          "user_id",
-          "state_code",
-          "json",
-          ...(type === "process" ? ["model_id", "model_version", "team_id", "review_id"] : []),
-        ].some((field) => !Object.hasOwn(row, field))
-      )
-        reject(
-          "Repair census response omitted required content, ownership, state or lineage fields.",
-        );
-      if (
-        !row ||
-        !visible(row, actor) ||
-        (row.user_id ?? null) !== (item.user_id ?? null) ||
-        row.state_code !== item.state_code ||
-        sha256Json(row.json) !== sha256Json(item.document)
-      )
-        reject(`Repair census ${type} content, owner or state changed.`);
-      if (
-        type === "process" &&
-        ["model_id", "model_version", "team_id", "review_id"].some(
-          (field) => (row[field] ?? null) !== (item[field] ?? null),
-        )
-      )
-        reject("Repair census Process model lineage or collaboration metadata changed.");
-    }
+    return actual;
   };
   const supports = async (heads: Map<string, string>) => {
-    const result = new Map<string, Row>();
+    const result = new Map<string, string>();
     for (const [type, items] of expected) {
       if (type === "process" || type === "model") continue;
       for (const [key, item] of items) {
@@ -542,7 +584,7 @@ export async function readFoundryRepairCensus(
           sha256Json(row.json) !== sha256Json(item.document)
         )
           reject("Repair census exact dependency content or eligibility changed.");
-        result.set(`${type}:${key}`, row);
+        result.set(`${type}:${key}`, sha256Json(row));
       }
     }
     for (const flow of array(baseline.omitted_flow_resolutions ?? []).map(workflowObject)) {
@@ -557,15 +599,10 @@ export async function readFoundryRepairCensus(
   };
   const firstDirectory = await directory();
   const family = boundedFamily(firstDirectory, expected, workerInput);
-  const exact = async () => {
-    const result = {
-      process: await scan("process", false, family.process),
-      model: await scan("model", false, family.model),
-    };
-    match("process", result.process);
-    match("model", result.model);
-    return result;
-  };
+  const exact = async () => ({
+    process: await match("process", family.process),
+    model: await match("model", family.model),
+  });
   const first = await exact(),
     firstSupport = await supports(family.heads);
   const secondDirectory = await directory();
@@ -585,7 +622,8 @@ export async function readFoundryRepairCensus(
       schema: "tiangong-foundry.repair-census.v1",
       status: "verified",
       observation_phase: phase,
-      input_object_sha256: sha256Json(workerInput),
+      ...(binding ? { input_digest_kind: "framed-v2-bytes" as const } : {}),
+      input_object_sha256: binding?.input ?? sha256Json(workerInput),
       scope: "public-state100-plus-current-owner-state0",
       actor_user_id: actor,
       transaction_snapshot: false,
@@ -608,7 +646,7 @@ export async function readFoundryRepairCensus(
       process_census_sha256: digest(first.process),
       model_census_sha256: digest(first.model),
       support_census_sha256: digest(firstSupport),
-      baseline_sha256: sha256Json(baseline),
+      baseline_sha256: binding?.baseline ?? sha256Json(baseline),
       read_pages: readPages,
       transferred_bytes: transferredBytes,
       retained_projection_bytes: projectionBytes,

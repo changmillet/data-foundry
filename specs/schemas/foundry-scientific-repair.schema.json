@@ -14,7 +14,7 @@
   ],
   "properties": {
     "schema": {
-      "const": "tiangong-foundry.scientific-repair.v1"
+      "enum": ["tiangong-foundry.scientific-repair.v1", "tiangong-foundry.scientific-repair.v2"]
     },
     "author_id": {
       "type": "string",

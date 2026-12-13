@@ -88,6 +88,7 @@ const protocolSchemas = Object.freeze([
   "tiangong-foundry.semantic-draft.v1",
   "tiangong-foundry.interaction-draft.v1",
   "tiangong-foundry.scientific-repair.v1",
+  "tiangong-foundry.scientific-repair.v2",
   "tiangong-foundry.interaction-input.v1",
   "tiangong-foundry.authorization-input.v1",
   "tiangong-foundry.reference-input.v1",

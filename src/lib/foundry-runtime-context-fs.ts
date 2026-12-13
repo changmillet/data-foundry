@@ -223,10 +223,23 @@ export function discoverWorkspace(
 }
 
 export function captureFoundryInput(filePath: string): FoundryInputFact {
+  return scanFoundryInput(filePath);
+}
+
+/** Streaming owners must discard their observations unless the full selected fact verifies. */
+export function scanFoundryInput(
+  filePath: string,
+  scan?: { expected: FoundryInputFact; consume: (chunk: Buffer) => void },
+): FoundryInputFact {
   const absolute = path.resolve(filePath);
   if (/^\.env(?:\.|$)/iu.test(path.basename(absolute)))
     fail("credential_input_forbidden", "Credential storage is not a dataset input.");
   const before = regularFile(absolute);
+  if (
+    scan &&
+    (before.size !== scan.expected.bytes || fs.realpathSync(absolute) !== scan.expected.path)
+  )
+    fail("input_changed", "Selected streaming input identity or size changed.");
   const fd = fs.openSync(absolute, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
   try {
     const opened = fs.fstatSync(fd);
@@ -238,8 +251,11 @@ export function captureFoundryInput(filePath: string): FoundryInputFact {
     while (true) {
       const read = fs.readSync(fd, chunk, 0, chunk.length, null);
       if (!read) break;
-      hash.update(chunk.subarray(0, read));
       length += read;
+      if (length > before.size) fail("input_changed", "Input grew while it was read.");
+      const bytes = chunk.subarray(0, read);
+      hash.update(bytes);
+      scan?.consume(bytes);
     }
     const after = fs.fstatSync(fd);
     if (
@@ -249,11 +265,22 @@ export function captureFoundryInput(filePath: string): FoundryInputFact {
       after.ctimeMs !== before.ctimeMs
     )
       fail("input_changed", "Input changed while its scope was captured.");
-    return Object.freeze({
+    const fact = Object.freeze({
       path: fs.realpathSync(absolute),
       bytes: length,
       sha256: hash.digest("hex"),
     });
+    if (scan) {
+      const current = regularFile(absolute);
+      if (
+        current.ino !== opened.ino ||
+        current.dev !== opened.dev ||
+        fact.path !== scan.expected.path ||
+        fact.sha256 !== scan.expected.sha256
+      )
+        fail("input_changed", "Selected streaming bytes no longer match the task scope.");
+    }
+    return fact;
   } finally {
     fs.closeSync(fd);
   }

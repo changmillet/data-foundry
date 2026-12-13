@@ -89,9 +89,9 @@ checkPaths:
   - src/lib/import-curation/internal/mutation-manifest-workflow.ts
   - src/lib/import-curation/mutation-manifest.ts
   - test/commands/*.test.mts
-lastReviewedAt: 2026-12-11
-lastReviewedCommit: 2437a336926be0abdba032a169922d81c32eb117
-lastReviewedNote: "Foundry #361: reviewed Phase-2 reports LLM subprocess env allowlist/timeout hardening and core src/ deduplication onto shared inside(), canonicalDecimal, and native Node 24 zlib.crc32; workspace project ownership, normal surfaces, and routing boundaries remain unchanged."
+lastReviewedAt: 2026-12-14
+lastReviewedCommit: a3bbd72cbd23b16b7af25cff583614b836e25bcb
+lastReviewedNote: "Foundry #392 reviewed scientific repair. The optional Worker evidence transport preserves repository ownership."
 ---
 
 # Workspace Project Map

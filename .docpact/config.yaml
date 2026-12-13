@@ -1,8 +1,8 @@
 version: 1
 layout: repo
-lastReviewedAt: "2026-12-06"
-lastReviewedCommit: "106be3bff7cdbd6cd2046803dd09b2956e82ad94"
-lastReviewedNote: "Foundry #350: added docs/workspace-retention-policy.md to docInventory and foundry-workspace-ledger-contract alongside read-only reports/_fusion_lib/, CLI 0.4.6 alignment, and storage:check hardening."
+lastReviewedAt: "2026-12-14"
+lastReviewedCommit: "a3bbd72cbd23b16b7af25cff583614b836e25bcb"
+lastReviewedNote: "Foundry #392 reviewed scientific repair. The existing scientific repair and task evidence rules cover the framed reader and registry."
 
 catalog:
   repos:

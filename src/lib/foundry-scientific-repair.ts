@@ -5,6 +5,8 @@ import childProcess from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   captureFoundryInput,
+  readFoundryInput,
+  resolveFoundryInputPath,
   FoundryContextError,
   type FoundryInputFact,
 } from "./foundry-runtime-context.ts";
@@ -22,6 +24,7 @@ import {
 import type { FoundryRuntimeContext } from "./foundry-runtime-context.ts";
 import type { QualifiedFoundryRuntime } from "./foundry-runtime-qualification.ts";
 import { runWorkflowLocalCliResult } from "./foundry-workflow-io.ts";
+import { readFramedWorkerInput, readFramedWorkerReport } from "./foundry-repair-provider-frames.ts";
 
 type Json = Record<string, unknown>;
 const MAX_BYTES = 64 * 1024 * 1024;
@@ -126,6 +129,10 @@ export interface ScientificRepairEvidence {
   readonly descriptor: FoundryInputFact;
   readonly worker_input: FoundryInputFact;
   readonly worker_report: FoundryInputFact;
+  readonly framed?: Readonly<{
+    summary: Pick<FoundryInputFact, "sha256" | "bytes">;
+    baseline_sha256: string;
+  }>;
   readonly changes: FoundryInputFact;
   readonly review: FoundryInputFact;
   readonly sources: readonly FoundryInputFact[];
@@ -185,6 +192,7 @@ export function readScientificRepairEvidence(input: {
   actorId: string;
   userId: string;
   selectedFiles: readonly string[];
+  selectedFacts?: readonly FoundryInputFact[];
   excludedRuntimeRoots: readonly string[];
   read: (file: string) => Buffer;
 }): ScientificRepairEvidence {
@@ -201,15 +209,26 @@ export function readScientificRepairEvidence(input: {
     ["schema", "author_id", "worker_input", "worker_report", "changes", "sources", "review"],
     "Scientific repair descriptor",
   );
+  const framed = descriptor.schema === "tiangong-foundry.scientific-repair.v2";
   if (
-    descriptor.schema !== "tiangong-foundry.scientific-repair.v1" ||
+    (!framed && descriptor.schema !== "tiangong-foundry.scientific-repair.v1") ||
     descriptor.author_id !== input.actorId
   )
     fail("Scientific repair descriptor must bind the registered task author.");
-  const fact = (value: unknown, label: string): FoundryInputFact => {
+  const fact = (value: unknown, label: string, streaming = false): FoundryInputFact => {
     const reference = object(value, label);
     exact(reference, ["file", "sha256"], label);
     const file = text(reference.file, `${label} file`);
+    if (streaming) {
+      const registered = input.selectedFacts?.find((item) => item.path === file);
+      if (
+        !input.selectedFiles.includes(file) ||
+        !registered ||
+        registered.sha256 !== reference.sha256
+      )
+        fail("Framed evidence must bind a registered task input with its exact selected digest.");
+      return registered;
+    }
     const observed = captureFoundryInput(file);
     const bytes = read(file);
     const hash = createHash("sha256").update(bytes).digest("hex");
@@ -224,8 +243,8 @@ export function readScientificRepairEvidence(input: {
       fail(`${label} selected bytes changed.`);
     return captured;
   };
-  const workerInput = fact(descriptor.worker_input, "Worker input");
-  const workerReport = fact(descriptor.worker_report, "Reviewed Worker report");
+  const workerInput = fact(descriptor.worker_input, "Worker input", framed);
+  const workerReport = fact(descriptor.worker_report, "Reviewed Worker report", framed);
   const changes = fact(descriptor.changes, "Scientific changes");
   const review = fact(descriptor.review, "Independent scientific review");
   if (
@@ -244,10 +263,12 @@ export function readScientificRepairEvidence(input: {
   const candidate = readRows(input.candidateFile, (file) => read(file).toString("utf8")).map(
     (row, index) => datasetIdentity(row, index, "process"),
   );
-  const worker = jsonFile(workerInput.path, read);
+  const worker = framed ? readFramedWorkerInput(workerInput) : jsonFile(workerInput.path, read);
+  const report = framed ? readFramedWorkerReport(workerReport) : undefined;
   const baseline = object(worker.baseline, "Worker baseline");
   if (
-    worker.schema_version !== "worker.provider-impact.input.v1" ||
+    worker.schema_version !==
+      (framed ? "worker.provider-impact.input.v2" : "worker.provider-impact.input.v1") ||
     worker.mode !== "matrix_only" ||
     baseline.actor_user_id !== input.userId ||
     !Array.isArray(worker.overlays)
@@ -393,8 +414,16 @@ export function readScientificRepairEvidence(input: {
   const runtime = readScientificRepairRuntime(input.excludedRuntimeRoots);
   if (worker.expected_worker_sha256 !== runtime.executable.sha256)
     fail("Worker input must select the independently trusted deployed executable digest.");
-  return Object.freeze({
+  const evidence: ScientificRepairEvidence = Object.freeze({
     schema: "tiangong-foundry.scientific-repair-evidence.v1",
+    ...(report
+      ? {
+          framed: Object.freeze({
+            summary: report.binding,
+            baseline_sha256: text(worker.baseline_sha256, "Framed baseline digest"),
+          }),
+        }
+      : {}),
     descriptor: captureFoundryInput(input.descriptorFile),
     worker_input: workerInput,
     worker_report: workerReport,
@@ -403,6 +432,27 @@ export function readScientificRepairEvidence(input: {
     sources: Object.freeze(sources),
     runtime,
   });
+  if (report) assertScientificRepairDiagnosticReport(report.summary, evidence);
+  return evidence;
+}
+
+export function readScientificWorkerInput(
+  context: FoundryRuntimeContext,
+  evidence: ScientificRepairEvidence,
+): Json {
+  const expected = evidence.worker_input;
+  if (!evidence.framed)
+    return jsonFile(expected.path, (file) => readFoundryInput(context, file, MAX_BYTES));
+  const selected = resolveFoundryInputPath(context, expected.path);
+  const fact = context.inputs.find((item) => item.path === selected);
+  if (
+    !fact ||
+    fact.path !== expected.path ||
+    fact.sha256 !== expected.sha256 ||
+    fact.bytes !== expected.bytes
+  )
+    fail("Framed input differs from the registered scientific task.");
+  return readFramedWorkerInput(fact);
 }
 
 /** Recompute the independently reviewed report with the exact trusted native bytes. */
@@ -416,7 +466,10 @@ export function runScientificRepairDiagnostic(
     fail("The deployed provider-impact executable changed before dispatch.");
   const runtimeDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "foundry-provider-impact-"));
   try {
-    const output = path.join(directory, "provider-impact-report.json");
+    const indexed = path.join(directory, "provider-impact-report.json");
+    const output = evidence.framed
+      ? path.join(fs.realpathSync(runtimeDirectory), "full-report.ndjson")
+      : indexed;
     const environment = createFoundryIsolatedChildEnvironment({ tempRoot: runtimeDirectory });
     const result = childProcess.spawnSync(
       bound.path,
@@ -455,6 +508,22 @@ export function runScientificRepairDiagnostic(
       fail(
         "The trusted Worker provider-impact diagnostic did not complete successfully. Inspect its indexed provider-impact stderr evidence and retain the original frozen inputs.",
       );
+    if (evidence.framed) {
+      // The complete selected report stays immutable and is reverified on every reuse.
+      // Only the exact first line goes through the small workflow JSON index.
+      const report = readFramedWorkerReport({
+        ...evidence.worker_report,
+        path: output,
+      });
+      if (
+        report.binding.sha256 !== evidence.framed.summary.sha256 ||
+        report.binding.bytes !== evidence.framed.summary.bytes
+      )
+        fail("Native provider-impact summary differs from the reviewed report.");
+      assertScientificRepairDiagnosticReport(report.summary, evidence);
+      fs.writeFileSync(indexed, report.bytes, { flag: "wx", mode: 0o600 });
+      return report.summary;
+    }
     const reportFact = captureFoundryInput(output);
     if (reportFact.bytes > 128 * 1024 * 1024 || reportFact.sha256 !== evidence.worker_report.sha256)
       fail(
@@ -479,9 +548,25 @@ export function assertScientificRepairDiagnosticReport(
   const counts = object(report.operation_counts, "Native provider-impact operation counts");
   const scope = object(report.scope, "Native provider-impact scope");
   const after = object(report.after, "Native provider-impact candidate phase");
-  const readiness = object(after.readiness, "Native provider-impact readiness");
+  const clean = () => {
+    if (evidence.framed)
+      return (
+        report.schema_version === "worker.provider-impact.report.v2" &&
+        report.baseline_sha256 === evidence.framed.baseline_sha256 &&
+        after.blocker_count === 0 &&
+        after.unresolved_balance_count === 0
+      );
+    const readiness = object(after.readiness, "Native provider-impact readiness");
+    return (
+      report.schema_version === "worker.provider-impact.report.v1" &&
+      Array.isArray(readiness.blockers) &&
+      readiness.blockers.length === 0 &&
+      Array.isArray(after.unresolved_balances) &&
+      after.unresolved_balances.length === 0
+    );
+  };
   if (
-    report.schema_version !== "worker.provider-impact.report.v1" ||
+    !clean() ||
     report.mode !== "matrix_only" ||
     report.status !== "diagnostic_complete" ||
     report.input_sha256 !== evidence.worker_input.sha256 ||
@@ -500,11 +585,7 @@ export function assertScientificRepairDiagnosticReport(
     scope.online_effective_selection_verified !== false ||
     scope.scientific_qualified !== false ||
     scope.save_admitted !== false ||
-    scope.publication_qualified !== false ||
-    !Array.isArray(readiness.blockers) ||
-    readiness.blockers.length ||
-    !Array.isArray(after.unresolved_balances) ||
-    after.unresolved_balances.length
+    scope.publication_qualified !== false
   )
     fail(
       "Native provider-impact evidence must be exact matrix-only output with a complete candidate provider closure and explicit finite-universe limits.",

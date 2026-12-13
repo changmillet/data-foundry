@@ -20,9 +20,9 @@ checkPaths:
   - specs/workspace-capability-adapters.md
   - src/commands/**
   - src/lib/**
-lastReviewedAt: 2026-12-11
-lastReviewedCommit: 2437a336926be0abdba032a169922d81c32eb117
-lastReviewedNote: "Foundry #361: hardened reports/ external LLM CLI subprocess env allowlists and fetch timeouts, consolidated src/ path containment onto shared inside(), merged duplicated canonicalDecimal, and adopted Node 24 native zlib.crc32; zero DB write authority, auth ownership, or sibling capability boundaries changed."
+lastReviewedAt: 2026-12-14
+lastReviewedCommit: a3bbd72cbd23b16b7af25cff583614b836e25bcb
+lastReviewedNote: "Foundry #392 reviewed scientific repair. Worker retains matrix and provider policy. Foundry owns task evidence and the authenticated census."
 ---
 
 # Capability Ownership Policy

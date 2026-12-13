@@ -30,6 +30,7 @@ import { resolveInstalledTiangongLcaCliPackage } from "./foundry-runtime-utils.t
 import {
   applyScientificRepairProposals,
   runScientificRepairDiagnostic,
+  readScientificWorkerInput,
 } from "./foundry-scientific-repair.ts";
 import { relative as taskRelative } from "./foundry-task-io.ts";
 import { runFoundryTaskOperation, withFoundryTaskMetadata } from "./foundry-task-store.ts";
@@ -180,13 +181,7 @@ export async function prepareFoundryRepair(
         const directory = path.join(temporary, "science");
         fs.mkdirSync(directory, { mode: 0o700 });
         stagedTrees.push({ name: "science", directory });
-        const workerInput = JSON.parse(
-          readFoundryInput(
-            context,
-            scope.scientific.worker_input.path,
-            MAX_REPAIR_REPORT_BYTES,
-          ).toString("utf8"),
-        );
+        const workerInput = readScientificWorkerInput(context, scope.scientific);
         const census = await verifyFoundryRepairCensus(
           context,
           qualified,
@@ -529,11 +524,7 @@ export async function verifyScientificRepairBeforeDispatch(
   const evidence = scope.scientific;
   const temporary = createWorkflowDirectory(context, "tmp/scientific-repair-precommit-");
   try {
-    const input = JSON.parse(
-      readFoundryInput(context, evidence.worker_input.path, MAX_REPAIR_REPORT_BYTES).toString(
-        "utf8",
-      ),
-    );
+    const input = readScientificWorkerInput(context, evidence);
     const census = await verifyFoundryRepairCensus(
       context,
       qualified,
@@ -591,11 +582,7 @@ export async function verifyScientificRepairAfterReadback(
 ): Promise<JsonRecord | null> {
   const { scope } = resolveRepairScope(context);
   if (!scope.scientific) return null;
-  const input = JSON.parse(
-    readFoundryInput(context, scope.scientific.worker_input.path, MAX_REPAIR_REPORT_BYTES).toString(
-      "utf8",
-    ),
-  );
+  const input = readScientificWorkerInput(context, scope.scientific);
   const census = await verifyFoundryRepairCensus(
     context,
     qualified,

@@ -1,7 +1,7 @@
 {
   "$schema": "../specs/schemas/file-location-registry.schema.json",
   "schema_version": 1,
-  "updated_at_utc": "2026-12-07T15:46:00Z",
+  "updated_at_utc": "2026-12-13T17:40:49Z",
   "policy_doc": "docs/file-organization.md",
   "entries": [
     {
@@ -27,6 +27,18 @@
       "sensitivity": "Tracked runtime source. Private task evidence stays in the actor workspace.",
       "tracked": true,
       "notes": "Binds selected field sources, review and a deployment-qualified Worker report."
+    },
+    {
+      "id": "scientific-repair-provider-frames",
+      "status": "active",
+      "classification": "task-evidence-adapter",
+      "current_path": "src/lib/foundry-repair-provider-frames.ts",
+      "previous_paths": [],
+      "owner": "tiangong-lca-data-foundry",
+      "referenced_by": ["src/lib/foundry-scientific-repair.ts", "src/lib/foundry-repair-census.ts"],
+      "sensitivity": "Tracked reader only. Complete input and report bytes remain private selected task evidence.",
+      "tracked": true,
+      "notes": "Verifies the full framed transport and binds the summary and frozen census to those bytes."
     },
     {
       "id": "scientific-repair-census",
