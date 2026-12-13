@@ -95,6 +95,43 @@ def static_factors(cache: Mapping, defaults: Mapping, methods: Sequence[str]) ->
 
 
 
+def provider_weights(volumes: list[float]) -> list[float]:
+    """Accumulate in provider order, including on Python versions with compensated sum."""
+    total = 0.0
+    for value in volumes:
+        total += value
+    if not math.isfinite(total):
+        # Each volume is positive and finite. Preserve ratios when their sum overflows.
+        peak = max(volumes)
+        volumes = [value / peak for value in volumes]
+        total = 0.0
+        for value in volumes:
+            total += value
+    return [value / total for value in volumes]
+
+
+def exchange_location(raw: Any) -> str | None:
+    """Take the first nonempty text before evaluating its geographic meaning."""
+    if isinstance(raw, list):
+        for item in raw:
+            value = exchange_location(item)
+            if value:
+                return value
+        return None
+    if isinstance(raw, Mapping):
+        raw = raw.get("@location", raw.get("#text"))
+    return (raw.strip() or None) if isinstance(raw, str) else None
+
+
+def supply_region(exchange: str | None, consumer: str | None, vmr: Any) -> str | None:
+    """Facility labels are valid location text but cannot select suppliers."""
+    for location in (exchange, consumer):
+        region = vmr.parse_location_descriptor(location)
+        if region.country_code or region.region_group or region.is_global:
+            return region.canonical
+    return None
+
+
 def effective_amount(exchange: Mapping) -> float:
     for field in ("resultingAmount", "meanAmount", "meanValue"):
         if field in exchange:
@@ -259,7 +296,7 @@ def solve(records: Sequence, flow_types: Mapping, factors: Factors, methods: Seq
             if kind == "Elementary flow":
                 inventory[axis, column] += amount
             elif kind in ("Product flow", "Waste flow"):
-                net[axis, kind, str(ex.get("location") or "").strip()].append(amount)
+                net[axis, kind, exchange_location(ex.get("location"))].append(amount)
             else:
                 raise ValueError(f"unresolved flow type for {fid}@{ver}")
         for ((fid, ver, direction), kind, anchor), quantities in net.items():
@@ -278,12 +315,13 @@ def solve(records: Sequence, flow_types: Mapping, factors: Factors, methods: Seq
             if not candidates:
                 cutoffs += 1
                 continue
-            ranked = [(vmr.provider_geography_tier_rank(anchor or location, p.location), p) for p in candidates]
+            region = supply_region(anchor, location, vmr)
+            ranked = [(vmr.provider_geography_tier_rank(region, p.location), p) for p in candidates]
             tier = min(rank for rank, _ in ranked)
             selected = [p for rank, p in ranked if rank == tier]
-            total = _finite(sum(p.volume for p in selected))
-            for p in selected:
-                supply[p.index, column] += (-residual / p.coefficient) * (p.volume / total)
+            weights = provider_weights([p.volume for p in selected])
+            for p, weight in zip(selected, weights, strict=True):
+                supply[p.index, column] += (-residual / p.coefficient) * weight
 
     a = _matrix(supply, (n, n))
     axes = {key: i for i, key in enumerate(sorted({key for key, _ in inventory}))}

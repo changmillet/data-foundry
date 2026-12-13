@@ -27,6 +27,9 @@ def process(name, *items, location="RER", volume=None):
 
 def calculate(rows):
     vmr = SimpleNamespace(
+        parse_location_descriptor=lambda raw: SimpleNamespace(
+            canonical=raw.upper() if raw else None, country_code="CH" if raw and raw.upper() == "CH" else None,
+            is_global=False, region_group="Europe" if raw == "RER" else None),
         provider_geography_tier_rank=lambda anchor, loc: 1 if anchor == "CH" == loc else 2,
         parse_annual_supply_or_production_volume=lambda doc: doc["processDataSet"]["volume"],
     )
@@ -49,6 +52,30 @@ class TestFrozenParity(unittest.TestCase):
         np.testing.assert_allclose(result.scores["impact"], [1, 3, 2.5])
         rows[2].doc["processDataSet"]["exchanges"]["exchange"][1]["location"] = "CH"
         self.assertAlmostEqual(calculate(rows).scores["impact"][2], 3)
+
+    def test_exchange_geography_uses_first_nonempty_value_then_consumer_fallback(self):
+        for raw, expected in [
+            ("plant floor", 3), ("水厂废物", 3), ({"#text": "RER"}, 2),
+            ([None, " ", {"@location": " RER "}], 2), (["unknown", "RER"], 3),
+            ({"@location": None, "#text": "RER"}, 3), ("ch", 3),
+        ]:
+            with self.subTest(raw=raw):
+                rows = [
+                    process("a", exchange(0, "p", 1), exchange(1, "f", 1e-16)),
+                    process("b", exchange(0, "p", 1), exchange(1, "f", 3e-16), location="CH"),
+                    process("c", exchange(0, "q", 1), exchange(1, "p", 1, "Input", location=raw), location="CH"),
+                ]
+                self.assertAlmostEqual(calculate(rows).scores["impact"][2], expected)
+
+    def test_provider_total_uses_binary64_order_and_scales_only_on_overflow(self):
+        def split(volumes):
+            providers = [process(str(i), exchange(0, "p", 1), volume=v)
+                         for i, v in enumerate(volumes)]
+            output = process("c", exchange(0, "q", 1), exchange(1, "p", 1, "Input"))
+            return calculate([*providers, output]).supply.toarray()[:-1, -1]
+
+        np.testing.assert_array_equal(split([1e16, 1, 1]), [1, 1e-16, 1e-16])
+        np.testing.assert_array_equal(split([1e308, 1e308]), [0.5, 0.5])
 
     def test_signed_credit_and_opposing_residuals(self):
         result = calculate([
