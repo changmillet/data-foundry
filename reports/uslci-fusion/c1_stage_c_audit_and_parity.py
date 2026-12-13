@@ -26,8 +26,6 @@ import sys
 from typing import Any
 
 import numpy as np
-from scipy import sparse
-from scipy.sparse.linalg import splu
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 _REPORTS_DIR = str(Path(__file__).resolve().parent.parent)
@@ -35,7 +33,7 @@ if _REPORTS_DIR not in sys.path:
     sys.path.insert(0, _REPORTS_DIR)
 import _common  # noqa: E402
 from b4_classification_and_location import CpcManualReviewRequired, product_evidence_cpc  # noqa: E402
-from _fusion_lib import verify as fusion_verify  # noqa: E402
+from _fusion_lib import parity, verify as fusion_verify  # noqa: E402
 
 
 CLIMATE_METHOD_ID = "6209b35f-9447-40b5-b68c-a1099e3674a0"
@@ -830,27 +828,24 @@ def main() -> None:
     # Assemble live technosphere A (n x n) and biosphere gwp / co2_air vectors (length n) directly from live DB rows
     n = len(m_recs)
     pid_to_idx = {rec.process_id: i for i, rec in enumerate(m_recs)}
-    prov_idx_by_flow: dict[tuple[str, str, str], list[int]] = defaultdict(list)
-    qref_amt = np.ones(n, dtype=float)
-    qref_iid_list: list[str] = []
+    flow_types_by_id: dict[str, str] = {}
+    for fid, pf in pub_flow_by_id.items():
+        if pf.get("flow_type"):
+            flow_types_by_id[fid] = str(pf["flow_type"])
+    for fid, fr in uslci_flow_by_id.items():
+        fds = fr["json_ordered"]["flowDataSet"]
+        ft = str(((fds.get("modellingAndValidation") or {}).get("LCIMethod") or {}).get("typeOfDataSet") or "")
+        if ft:
+            flow_types_by_id[fid] = ft
 
     flow_ref_unit_by_id = _resolve_tidas_ref_unit_by_flow(uslci_flow_by_id, fp_rows, ug_rows)
-    qref_unit_by_idx: list[str] = [""] * n
-    for i, rec in enumerate(m_recs):
+    qref_unit_by_idx = []
+    for rec in m_recs:
         pds = rec.doc["processDataSet"]
-        qiid = str(((pds["processInformation"].get("quantitativeReference") or {}).get("referenceToReferenceFlow") or ""))
-        qref_iid_list.append(qiid)
-        for ex in as_list(((pds.get("exchanges") or {}).get("exchange"))):
-            if str(ex.get("@dataSetInternalID") or "") == qiid:
-                ref = ex.get("referenceToFlowDataSet") or {}
-                fid = str(ref.get("@refObjectId") or "").lower()
-                fver = str(ref.get("@version") or "")
-                qdir = str(ex.get("exchangeDirection") or "")
-                amt = float(str(ex.get("resultingAmount") or ex.get("meanAmount") or "1"))
-                qref_amt[i] = amt if amt > 0 else 1.0
-                qref_unit_by_idx[i] = flow_ref_unit_by_id.get(fid, "")
-                prov_idx_by_flow[(fid, fver, qdir)].append(i)
-                break
+        qiid = str(pds["processInformation"]["quantitativeReference"]["referenceToReferenceFlow"])
+        pivot, = [ex for ex in as_list(pds["exchanges"]["exchange"]) if str(ex["@dataSetInternalID"]) == qiid]
+        fid = pivot["referenceToFlowDataSet"]["@refObjectId"].lower()
+        qref_unit_by_idx.append(flow_ref_unit_by_id.get(fid, ""))
 
     # Identify all CO2-to-air flow UUIDs in public st=100 (for exact CO2 air total parity check)
     co2_air_fids: set[str] = set()
@@ -865,56 +860,18 @@ def main() -> None:
         if pf and "carbon dioxide" in get_en(pf.get("base_name")).lower() and abs(cf - 1.0) < 0.05:
             co2_air_fids.add(fid)
 
-    rows_a, cols_a, vals_a = [], [], []
-    direct_gwp = np.zeros(n, dtype=float)
-    direct_co2 = np.zeros(n, dtype=float)
-
-    for col_i, rec in enumerate(m_recs):
-        pds = rec.doc["processDataSet"]
-        qiid = qref_iid_list[col_i]
-        qa = qref_amt[col_i]
-        for ex in as_list(((pds.get("exchanges") or {}).get("exchange"))):
-            iid = str(ex.get("@dataSetInternalID") or "")
-            if iid == qiid:
-                continue
-            ref = ex.get("referenceToFlowDataSet") or {}
-            fid = str(ref.get("@refObjectId") or "").lower()
-            fver = str(ref.get("@version") or "")
-            ex_dir = str(ex.get("exchangeDirection") or "")
-            raw_amt = vmr._effective_exchange_amount(ex)
-            if raw_amt is None or raw_amt == 0.0:
-                continue
-            alloc = vmr._parse_allocation_factor_for_qref(ex, qiid) if qiid else 1.0
-            eff = raw_amt * alloc / qa
-            if eff == 0.0:
-                continue
-
-            # Technosphere link check (exact worker flow-UUID + opposite-direction rule)
-            opp = "Output" if ex_dir == "Input" else "Input"
-            provs = prov_idx_by_flow.get((fid, fver, opp))
-            if provs:
-                share = eff / len(provs)
-                for p_i in provs:
-                    rows_a.append(p_i)
-                    cols_a.append(col_i)
-                    vals_a.append(share)
-                continue
-
-            # Biosphere / EF 3.1 GWP & CO2 air accumulation (exact (flow_id, flow_version, direction) lookup aligned with Rust worker C-01)
-            cf = ef31_gwp_by_ver_dir.get((fid, fver, ex_dir.lower()))
-            if cf is None:
-                cf = ef31_gwp_by_ver_dir.get((fid, "", ex_dir.lower()))
-            if cf is not None and cf != 0.0:
-                direct_gwp[col_i] += eff * cf
-            if fid in co2_air_fids and ex_dir == "Output":
-                direct_co2[col_i] += eff
-
-    A = sparse.csc_matrix((vals_a, (rows_a, cols_a)), shape=(n, n))
-    M = sparse.eye(n, format="csc") - A
-    lu = splu(M)
-    # Solve M^T * total_gwp = direct_gwp  => total_gwp[j] = direct_gwp^T * M^{-1} e_j!
-    total_gwp_per_unit = lu.solve(direct_gwp, trans="T")
-    total_co2_per_unit = lu.solve(direct_co2, trans="T")
+    factors = {(fid, ver, direction.upper()): {CLIMATE_METHOD_ID: value}
+               for (fid, ver, direction), value in ef31_gwp_by_ver_dir.items() if ver}
+    for rec in m_recs:
+        for ex in as_list(rec.doc["processDataSet"]["exchanges"]["exchange"]):
+            ref = ex["referenceToFlowDataSet"]
+            fid = ref["@refObjectId"].lower()
+            if fid in co2_air_fids and ex["exchangeDirection"] == "Output":
+                factors.setdefault((fid, ref["@version"], "OUTPUT"), {})["co2_air"] = 1.0
+    replay = parity.solve(m_recs, flow_types_by_id, factors, [CLIMATE_METHOD_ID, "co2_air"], vmr)
+    qref_amt = replay.reference_amounts
+    total_gwp_per_unit = replay.scores[CLIMATE_METHOD_ID]
+    total_co2_per_unit = replay.scores["co2_air"]
 
     # Compare against openLCA 09.0 priority benchmark!
     olca_canonical_unit_by_pid = _resolve_olca_canonical_ref_unit_by_process(ws / "merged_source_09_elci")
@@ -998,6 +955,7 @@ def main() -> None:
             w.writerows(parity_rows)
 
     d5 = {
+        "unmatched_supply_residuals": replay.cutoffs,
         "benchmark_matched_processes": len(parity_rows),
         "live_db_ef31_vs_olca_ipcc_ar6_100": pct_summary(gwp_ratios_ipcc),
         "live_db_ef31_vs_olca_traci_gwp": pct_summary(gwp_ratios_traci),
@@ -1078,16 +1036,6 @@ def main() -> None:
     # ============================================================
     # C-12: Mechanical Release QA Redlines & Rust Worker Parity
     # ============================================================
-    flow_types_by_id: dict[str, str] = {}
-    for fid, pf in pub_flow_by_id.items():
-        if pf.get("flow_type"):
-            flow_types_by_id[fid] = str(pf["flow_type"])
-    for fid, fr in uslci_flow_by_id.items():
-        fds = fr["json_ordered"]["flowDataSet"]
-        ft = str(((fds.get("modellingAndValidation") or {}).get("LCIMethod") or {}).get("typeOfDataSet") or "")
-        if ft:
-            flow_types_by_id[fid] = ft
-
     attributions = _load_optional_attribution_map(args.attribution_file)
     versions = [str(r.get("version") or "").strip() for r in lcia_rows
                 if str(r["id"]).lower() == CLIMATE_METHOD_ID]

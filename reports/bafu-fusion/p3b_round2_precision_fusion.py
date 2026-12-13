@@ -47,8 +47,6 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from scipy import sparse
-from scipy.sparse.linalg import splu
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPORTS_DIR = SCRIPT_DIR.parent
@@ -66,7 +64,7 @@ for _p in (str(SCRIPT_DIR), str(REPORTS_DIR), str(CONSOLE_ROOT / "workflows" / "
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from _fusion_lib import ef_guards, verify  # noqa: E402
+from _fusion_lib import ef_guards, parity, verify  # noqa: E402
 import p3_design_and_sim_all as p3  # noqa: E402
 try:
     import validate_matrix_readiness as vmr  # noqa: E402
@@ -992,9 +990,12 @@ def run_sim_all_and_export(
     pub_fp_ug = st["pub_fp_ug"]
     fp_ref_unit = st["fp_ref_unit"]
     platform_ff = st["platform_ff"]
-    char_platform_pairs = st["char_platform_pairs"]
     char_ef31_uuids = st["char_ef31_uuids"]
-    nonreg_default_cfs = st["nonreg_default_cfs"]
+    ef31_id_to_label = {mid: col[0] for mid, col in d456.EF31_METHOD_TO_BENCH_COL.items()}
+    ef31_id_to_benchcol = {mid: col[1] for mid, col in d456.EF31_METHOD_TO_BENCH_COL.items()}
+    cache_axes = {(e["@refObjectId"].lower(), e["@version"], e["exchangeDirection"].upper())
+                  for e in platform_ff.values()}
+    cf_lookup = parity.static_factors(platform_ff, st["nonregional_defaults"], list(ef31_id_to_label))
 
     # 1/5 Matrix readiness
     print("\n[R2 SIM-ALL] 1/5 Running validate_matrix_readiness...")
@@ -1006,50 +1007,6 @@ def run_sim_all_and_export(
 
     proc_list = sorted(cleaned_procs.keys())
     n_p = len(proc_list)
-    flow_providers: dict[str, list[tuple[int, str, float]]] = defaultdict(list)
-    vmr_processes: list[dict[str, Any]] = []
-
-    for i, uid in enumerate(proc_list):
-        prow = cleaned_procs[uid]
-        pds = prow["json_ordered"]["processDataSet"]
-        pinfo = pds["processInformation"]
-        qref_iid = str(pinfo["quantitativeReference"]["referenceToReferenceFlow"])
-        proc_loc = str(pinfo["geography"]["locationOfOperationSupplyOrProduction"]["@location"]).strip()
-        qref_fid, qref_amt, qref_dir = "", 0.0, ""
-        ex_items = []
-        for ex in p3.ensure_list(pds["exchanges"]["exchange"]):
-            iid = str(ex.get("@dataSetInternalID"))
-            fid = str(ex["referenceToFlowDataSet"]["@refObjectId"]).lower()
-            d = str(ex.get("exchangeDirection") or "")
-            amt = float(ex.get("meanAmount") or 0.0)
-            ft = flow_types_all.get(fid, "Product flow")
-            ex_loc = str(ex.get("location") or "").strip()
-            if iid == qref_iid:
-                qref_fid, qref_amt, qref_dir = fid, amt, d
-                if amt > 0:
-                    flow_providers[fid].append((i, proc_loc, amt))
-            ex_items.append(
-                {
-                    "iid": iid,
-                    "flow_id": fid,
-                    "flow_type": ft,
-                    "direction": d,
-                    "amount": amt,
-                    "location": ex_loc,
-                    "is_qref": iid == qref_iid,
-                }
-            )
-        vmr_processes.append(
-            {
-                "id": uid,
-                "version": prow["version"],
-                "location": proc_loc,
-                "qref_flow_id": qref_fid,
-                "qref_amount": qref_amt,
-                "exchanges": ex_items,
-            }
-        )
-
     vmr_records = [
         vmr.ProcessRecord(
             process_id=uid,
@@ -1107,13 +1064,14 @@ def run_sim_all_and_export(
                 unres_flows += 1
             if flow_types_all.get(fid) == "Elementary flow":
                 d = str(ex.get("exchangeDirection") or "").upper()
-                amt = float(ex.get("meanAmount") or 0.0)
+                amt = parity.effective_amount(ex)
                 if fid in pub_ef_by_id:
                     ef_pub_inst += 1
                     if amt != 0.0:
-                        if (fid, d) in char_platform_pairs:
+                        axis = (fid, ex["referenceToFlowDataSet"]["@version"], d)
+                        if axis in cache_axes:
                             ef_char_plat += 1
-                        if fid in char_ef31_uuids and (fid, d) in char_platform_pairs:
+                        if any(cf_lookup.get(axis, {}).values()):
                             ef_char_ef31 += 1
                 else:
                     ef_priv_inst += 1
@@ -1128,70 +1086,8 @@ def run_sim_all_and_export(
 
     # 4/5 Full 11,947-process Sparse LU Solve across ALL 16 EF 3.1 categories vs BAFU 2025 benchmark!
     print("[R2 SIM-ALL] 4/5 Solving 11,947-process technosphere & comparing ALL 16 EF 3.1 categories vs Round-1...")
-    rows_a, cols_a, vals_a = [], [], []
-    qref_amts = np.zeros(n_p, dtype=np.float64)
-    for j, uid in enumerate(proc_list):
-        p = vmr_processes[j]
-        qref_amt = p["qref_amount"]
-        qref_amts[j] = qref_amt
-        for e in p["exchanges"]:
-            if e["is_qref"] or e["flow_type"] == "Elementary flow":
-                continue
-            amt = e["amount"]
-            if amt == 0.0:
-                continue
-            sign = 1.0 if e["direction"].lower() == "input" else -1.0
-            provs = flow_providers.get(e["flow_id"])
-            if not provs:
-                continue
-            req_loc = e["location"] or p["location"]
-            ranked = [(vmr.provider_geography_tier_rank(req_loc, ploc), pidx) for pidx, ploc, _ in provs]
-            best_rank = min(r[0] for r in ranked)
-            selected = [pidx for rnk, pidx in ranked if rnk == best_rank]
-            share = 1.0 / len(selected)
-            for pidx in selected:
-                rows_a.append(pidx)
-                cols_a.append(j)
-                vals_a.append(sign * (amt / qref_amt) * share)
-
-    A_mat = sparse.csc_matrix((vals_a, (rows_a, cols_a)), shape=(n_p, n_p))
-    M_mat = sparse.eye(n_p, format="csc") - A_mat
-    lu_T = splu(M_mat.T.tocsc())
-
-    ef31_id_to_label = {mid: col[0] for mid, col in d456.EF31_METHOD_TO_BENCH_COL.items()}
-    ef31_id_to_benchcol = {mid: col[1] for mid, col in d456.EF31_METHOD_TO_BENCH_COL.items()}
-
-    cf_lookup: dict[tuple[str, str], dict[str, float]] = {}
-    for k, entry in platform_ff.items():
-        fid, d = k.split(":")
-        m_map = {}
-        for fac in entry.get("factor") or []:
-            mk = str(fac.get("key", "")).lower()
-            if mk in ef31_id_to_label:
-                fv = float(fac.get("value") or 0.0)
-                if fv != 0.0:
-                    m_map[mk] = fv
-        if m_map:
-            cf_lookup[(fid.lower(), d.upper())] = m_map
-    for (fid, d), m_overrides in nonreg_default_cfs.items():
-        bucket = cf_lookup.setdefault((fid, d), {})
-        for mk, fv in m_overrides.items():
-            if mk in ef31_id_to_label:
-                bucket[mk] = fv
-
-    direct_impacts = {mid: np.zeros(n_p, dtype=np.float64) for mid in ef31_id_to_label}
-    for j, uid in enumerate(proc_list):
-        p = vmr_processes[j]
-        qref_amt = p["qref_amount"]
-        for e in p["exchanges"]:
-            if e["flow_type"] != "Elementary flow" or e["amount"] == 0.0:
-                continue
-            m_map = cf_lookup.get((e["flow_id"], e["direction"].upper()))
-            if not m_map:
-                continue
-            unit_em = e["amount"] / qref_amt
-            for mk, fv in m_map.items():
-                direct_impacts[mk][j] += unit_em * fv
+    replay = parity.solve(vmr_records, flow_types_all, cf_lookup, list(ef31_id_to_label), vmr)
+    qref_amts = replay.reference_amounts
 
     # Load benchmark CSV & Round-1 summary for side-by-side comparison
     r1_summary = json.loads((WS_DIR / "p3_plan/p3_sim_all_verification.json").read_text())
@@ -1217,7 +1113,7 @@ def run_sim_all_and_export(
     print("-" * 102)
     for mid, label in sorted(ef31_id_to_label.items(), key=lambda kv: kv[1]):
         bcol = ef31_id_to_benchcol[mid]
-        h_per_db_unit = lu_T.solve(direct_impacts[mid])
+        h_per_db_unit = replay.scores[mid]
         h_per_qref = h_per_db_unit * qref_amts
         if mid == "6209b35f-9447-40b5-b68c-a1099e3674a0":
             for j, uid in enumerate(proc_list):
@@ -1382,7 +1278,7 @@ def run_sim_all_and_export(
     orphan_dec_sha = hashlib.sha256(orphan_dec_csv.read_bytes()).hexdigest()
 
     # C-12: Mechanical Release QA Redlines
-    context = p3.worker_context(cleaned_procs, cf_lookup, platform_ff)
+    context = p3.worker_context(cleaned_procs, cf_lookup)
     worker_cc_scores = (
         verify.load_worker_scores(worker_parity_file, expected_context=context) if worker_parity_file else None
     )
@@ -1467,6 +1363,7 @@ def run_sim_all_and_export(
                 "ef31_cf_hit_instances": ef_char_ef31,
                 "ef31_cf_hit_pct": round(100.0 * ef_char_ef31 / max(ef_tot, 1), 2),
             },
+            "unmatched_supply_residuals": replay.cutoffs,
             "ef31_16_category_benchmark": ef31_summary,
             "climate_change_by_bench_unit": cc_unit_summary,
             "release_qa_redlines": r2_release_qa_redlines,
