@@ -51,7 +51,10 @@ uv run --project reports/_fusion_lib python -m unittest discover -s reports/_fus
 
 BAFU P3, Round 2 and P6 and USLCI C1 use `parity.solve` for the offline
 reference. Match the provider flow revision and direction before routing by
-geography and positive annual volume. Preserve signed credits, tiny terms and
+geography and positive annual volume. Parse the first nonempty exchange
+location before grouping residuals. For provider ranking, prefer a usable
+exchange code, then the consumer process code. A facility label alone
+leaves the region unspecified. Preserve signed credits, tiny terms and
 the distinction between a stored reference quantity and one flow unit.
 Count unmatched supply residuals explicitly. The separate Console
 Hawkins–Simon diagnostic is a structural check on a nonnegative network.

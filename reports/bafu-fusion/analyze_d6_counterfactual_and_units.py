@@ -56,10 +56,11 @@ OWNER_CENSUS_0725_DIR = Path(
 CONSOLE_ROOT = Path(
     os.environ.get("LCA_DATA_CONSOLE_ROOT", str(FOUNDRY_ROOT.parents[1] / "tiangong-lca-data-console"))
 )
-for p in (str(SCRIPT_DIR), str(CONSOLE_ROOT / "workflows/database-change/contracts")):
+for p in (str(SCRIPT_DIR.parent), str(SCRIPT_DIR), str(CONSOLE_ROOT / "workflows/database-change/contracts")):
     if p not in sys.path:
         sys.path.insert(0, p)
 
+from _fusion_lib import parity  # noqa: E402
 import analyze_d4_d5_d6_matrix_lcia as d456  # noqa: E402
 import validate_matrix_readiness as vmr  # noqa: E402
 
@@ -436,18 +437,13 @@ def main() -> int:
             if len(cands) == 1:
                 entries_by_col[col_idx][cands[0]] += norm_amt
             else:
-                anchor = orig_loc if orig_loc else cons_loc
+                anchor = parity.supply_region(orig_loc, cons_loc, vmr)
                 tiered = [(p_idx, vmr.provider_geography_tier_rank(anchor, proc_locs[p_idx])) for p_idx in cands]
                 best_t = min(t for _, t in tiered)
                 selected = [p_idx for p_idx, t in tiered if t == best_t]
-                w_sum = sum(proc_vols[p_idx] for p_idx in selected)
-                if not math.isfinite(w_sum) or w_sum <= 0.0:
-                    share = 1.0 / len(selected)
-                    for p_idx in selected:
-                        entries_by_col[col_idx][p_idx] += norm_amt * share
-                else:
-                    for p_idx in selected:
-                        entries_by_col[col_idx][p_idx] += norm_amt * (proc_vols[p_idx] / w_sum)
+                weights = parity.provider_weights([proc_vols[p_idx] for p_idx in selected])
+                for p_idx, weight in zip(selected, weights, strict=True):
+                    entries_by_col[col_idx][p_idx] += norm_amt * weight
 
     m_rows: list[int] = []
     m_cols: list[int] = []

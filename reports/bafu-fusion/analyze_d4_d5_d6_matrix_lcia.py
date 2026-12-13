@@ -43,6 +43,10 @@ contracts_dir = str(CONSOLE_ROOT / "workflows/database-change/contracts")
 if contracts_dir not in sys.path:
     sys.path.insert(0, contracts_dir)
 
+if str(SCRIPT_DIR.parent) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR.parent))
+
+from _fusion_lib import parity
 import validate_matrix_readiness as vmr  # type: ignore[import-not-found]
 
 # Canonical EF 3.1 Method UUID -> BAFU 2025 Official XLSX Benchmark Column
@@ -607,8 +611,7 @@ def main() -> int:
             fid = str(ref.get("@refObjectId") or "").strip().lower()
             fver = vmr._normalize_ref_version(str(ref.get("@version") or ""))
             amt = vmr._effective_exchange_amount(ex)
-            ex_loc = ex.get("location")
-            ex_loc_str = ex_loc.strip() if isinstance(ex_loc, str) and ex_loc.strip() else None
+            ex_loc_str = parity.exchange_location(ex.get("location"))
 
             if iid and iid == q_iid:
                 if fid and direction in ("Input", "Output") and amt is not None and amt > 0.0:
@@ -797,21 +800,16 @@ def main() -> int:
                 if len(bafu_cands) == 1:
                     entries_by_col[col_idx][bafu_cands[0]] += norm_amt
                 else:
-                    anchor = pex.location if pex.location is not None else cons_loc
+                    anchor = parity.supply_region(pex.location, cons_loc, vmr)
                     tiered = [
                         (p_idx, vmr.provider_geography_tier_rank(anchor, proc_locs[p_idx]))
                         for p_idx in bafu_cands
                     ]
                     best_tier = min(t for _, t in tiered)
                     selected = [p_idx for p_idx, t in tiered if t == best_tier]
-                    w_sum = sum(proc_vols[p_idx] for p_idx in selected)
-                    if not math.isfinite(w_sum) or w_sum <= 0.0:
-                        share = 1.0 / len(selected)
-                        for p_idx in selected:
-                            entries_by_col[col_idx][p_idx] += norm_amt * share
-                    else:
-                        for p_idx in selected:
-                            entries_by_col[col_idx][p_idx] += norm_amt * (proc_vols[p_idx] / w_sum)
+                    weights = parity.provider_weights([proc_vols[p_idx] for p_idx in selected])
+                    for p_idx, weight in zip(selected, weights, strict=True):
+                        entries_by_col[col_idx][p_idx] += norm_amt * weight
 
             # Deep R13 Geography Collapse Audit on exchanges referencing any of the 767 collapsed targets
             if pex.flow_id in geo_collapsed:
@@ -849,7 +847,7 @@ def main() -> int:
 
                 # Simulate LIVE worker routing on bafu_cands
                 if bafu_cands:
-                    anchor_live = pex.location if pex.location is not None else cons_loc
+                    anchor_live = parity.supply_region(pex.location, cons_loc, vmr)
                     tiered_live = [
                         (p_idx, vmr.provider_geography_tier_rank(anchor_live, proc_locs[p_idx]))
                         for p_idx in bafu_cands
@@ -892,8 +890,9 @@ def main() -> int:
                                     )
 
                         # Simulate HYPOTHETICAL OPTION R13-B: what if live exchange.location were populated with orig_loc?
+                        anchor_b = parity.supply_region(orig_loc, cons_loc, vmr)
                         tiered_b = [
-                            (p_idx, vmr.provider_geography_tier_rank(orig_loc, proc_locs[p_idx]))
+                            (p_idx, vmr.provider_geography_tier_rank(anchor_b, proc_locs[p_idx]))
                             for p_idx in bafu_cands
                         ]
                         best_t_b = min(t for _, t in tiered_b)
