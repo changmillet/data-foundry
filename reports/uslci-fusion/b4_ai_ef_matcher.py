@@ -161,21 +161,24 @@ def main() -> None:
     ws = _common.resolve_workspace_dir()
     res_dir = ws / "b4_resolution"
     queue_path = res_dir / "ef_ai_review_queue.jsonl"
-    # Reapply the current guard before binding any cached proposal to a historical queue.
+    # B3 verifies the complete on-disk question. Limit eligibility to its original
+    # first six candidates, even when the current guard removes a stale entry.
+    eligible = {}
     todo_all = []
     with queue_path.open(encoding="utf-8") as queue:
         for line in queue:
             if not line.strip():
                 continue
             item = json.loads(line)
-            item["top_candidates"] = [
-                cand for cand in (item.get("top_candidates") or [])
+            candidates = [
+                cand for cand in (item.get("top_candidates") or [])[:6]
                 if cand.get("cls_str") and not identity_conflict(
                     str(item.get("source_name") or ""), str(item.get("source_category") or ""),
                     str(item.get("source_cas") or ""), cand,
                 )
             ]
-            if item["top_candidates"]:
+            if candidates:
+                eligible[item["source_flow_id"]] = candidates
                 todo_all.append(item)
     if args.max_items > 0:
         todo_all = todo_all[: args.max_items]
@@ -200,7 +203,7 @@ def main() -> None:
                 if r.get("canonical_id") and not any(
                     c["id"] == r["canonical_id"] and c["version"] == r.get("canonical_version")
                     and c["base_name"] == r.get("canonical_name")
-                    for c in item["top_candidates"][:6]
+                    for c in eligible[sid]
                 ):
                     continue
                 proposals_by_id[sid] = r
@@ -226,7 +229,7 @@ def main() -> None:
                         "classification": c["cls_str"],
                         "lcia_hits": c["lcia_hits"],
                     }
-                    for c in x["top_candidates"][:6]
+                    for c in eligible[x["source_flow_id"]]
                 ],
             }
             for x in batch
@@ -234,7 +237,7 @@ def main() -> None:
         prompt = PROPOSE_RULES + "\n\nITEMS:\n" + json.dumps(compact, ensure_ascii=False)
         out_txt = call_codex(prompt, work_dir / f"codex_batch_{b_idx}.txt")
         rows = extract_json_array(out_txt)
-        cand_map = {x["source_flow_id"]: {c["id"]: c for c in x["top_candidates"][:6]} for x in batch}
+        cand_map = {x["source_flow_id"]: {c["id"]: c for c in eligible[x["source_flow_id"]]} for x in batch}
         with propose_cache.open("a", encoding="utf-8") as fh:
             for r in rows:
                 sid = str(r.get("source_flow_id") or "").lower()
@@ -280,7 +283,7 @@ def main() -> None:
         compact = []
         for p in batch:
             src = item_by_id[p["source_flow_id"]]
-            cand = next((c for c in src["top_candidates"] if c["id"] == p["canonical_id"]), {})
+            cand = next((c for c in eligible[p["source_flow_id"]] if c["id"] == p["canonical_id"]), {})
             compact.append({
                 "source_flow_id": p["source_flow_id"],
                 "source_name": src["source_name"],

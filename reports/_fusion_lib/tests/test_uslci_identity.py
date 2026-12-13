@@ -139,6 +139,37 @@ class IdentityTests(unittest.TestCase):
             claude.assert_not_called()
             self.assertEqual((res / "ef_decisions_ai_verified.jsonl").read_text(), "")
 
+    def test_mixed_legacy_air_queue_approves_only_original_eligible_candidates(self):
+        src = dict(flowType="ELEMENTARY_FLOW", cas="143390-89-0", name="kresoxim methyl",
+                   category="emission/air")
+        good = candidate("outside") | dict(med="air", cls_str="Emissions to air, unspecified")
+        bad = candidate("inside") | dict(med="air", cls_str="Emissions to air, indoor")
+        seventh = good | dict(id="seventh")
+        item = dict(source_flow_id="src", source_name=src["name"], source_category=src["category"],
+                    source_cas=src["cas"], source_dim="Mass", reference_pool="pool",
+                    top_candidates=[bad | dict(id=f"inside-{i}") for i in range(5)] + [good, seventh])
+        proposal = json.dumps([dict(source_flow_id="src", canonical_id="outside")])
+        audit = json.dumps([dict(source_flow_id="src", approve=True)])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            res = root / "b4_resolution"
+            res.mkdir()
+            (res / "ef_ai_review_queue.jsonl").write_text(json.dumps(item))
+            (res / "ef_decisions_deterministic.jsonl").write_text("")
+            with patch.object(matcher._common, "resolve_workspace_dir", return_value=root), \
+                 patch.object(sys, "argv", ["matcher"]), patch.object(matcher, "call_codex", return_value=proposal) as codex, \
+                 patch.object(matcher, "call_claude", return_value=audit) as claude:
+                matcher.main()
+                matcher.main()  # Reuse the identical reviewed question.
+            codex.assert_called_once()
+            claude.assert_called_once()
+            prompt = json.loads(codex.call_args.args[0].split("ITEMS:\n")[-1])
+            self.assertEqual([c["id"] for c in prompt[0]["top_candidates"]], ["outside"])
+            with patch.object(materialize, "reference_pool_key", return_value="pool"), \
+                 patch.object(materialize, "fp_dim_from_olca_flow", return_value="Mass"):
+                loaded = materialize.load_ef_decisions(res, {"src": src})
+            self.assertEqual(loaded["src"]["canonical_id"], "outside")
+
     def test_ai_materialization_rechecks_boundary_with_a_current_review_key(self):
         for source_indoor in (False, True):
             for candidate_indoor in (False, True):
