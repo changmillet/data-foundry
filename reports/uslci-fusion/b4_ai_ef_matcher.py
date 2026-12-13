@@ -13,6 +13,7 @@ cleanly mint/retain USLCI st=0 private elementary flows.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -142,6 +143,12 @@ def call_claude(
     raise RuntimeError(f"claude -p failed after {max_attempts} attempts: {last_err}") from last_err
 
 
+def review_key(item: dict[str, Any], *, proposal: dict[str, Any] | None = None) -> str:
+    """An approval only applies to this source, candidate set, versions, rules and proposal."""
+    payload = [PROPOSE_RULES, ADVERSARIAL_RULES, item, proposal]
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--batch-size", type=int, default=30)
@@ -161,13 +168,16 @@ def main() -> None:
     propose_cache = work_dir / "engine1_codex_proposals.jsonl"
     audit_cache = work_dir / "engine2_claude_audits.jsonl"
 
+    item_by_id = {x["source_flow_id"]: x for x in todo_all}
     # Load existing resumable proposals
     proposals_by_id: dict[str, dict[str, Any]] = {}
     if propose_cache.is_file():
         for l in propose_cache.open("r", encoding="utf-8"):
             if l.strip():
                 r = json.loads(l)
-                proposals_by_id[r["source_flow_id"]] = r
+                sid = r["source_flow_id"]
+                if sid in item_by_id and r.get("review_key") == review_key(item_by_id[sid]):
+                    proposals_by_id[sid] = r
 
     # Engine 1: Codex batches
     pending = [x for x in todo_all if x["source_flow_id"] not in proposals_by_id]
@@ -187,6 +197,7 @@ def main() -> None:
                         "base_name": c["base_name"],
                         "cas": c["cas"],
                         "sub": c["sub"],
+                        "classification": c["cls_str"],
                         "lcia_hits": c["lcia_hits"],
                     }
                     for c in x["top_candidates"][:6]
@@ -197,7 +208,7 @@ def main() -> None:
         prompt = PROPOSE_RULES + "\n\nITEMS:\n" + json.dumps(compact, ensure_ascii=False)
         out_txt = call_codex(prompt, work_dir / f"codex_batch_{b_idx}.txt")
         rows = extract_json_array(out_txt)
-        cand_map = {x["source_flow_id"]: {c["id"]: c for c in x["top_candidates"]} for x in batch}
+        cand_map = {x["source_flow_id"]: {c["id"]: c for c in x["top_candidates"][:6]} for x in batch}
         with propose_cache.open("a", encoding="utf-8") as fh:
             for r in rows:
                 sid = str(r.get("source_flow_id") or "").lower()
@@ -209,6 +220,7 @@ def main() -> None:
                 rec = {
                     "source_flow_id": sid,
                     "canonical_id": cid,
+                    "review_key": review_key(item_by_id[sid]),
                     "canonical_version": cand_map[sid][cid]["version"] if cid else None,
                     "canonical_name": cand_map[sid][cid]["base_name"] if cid else None,
                     "confidence": r.get("confidence", "low"),
@@ -224,9 +236,12 @@ def main() -> None:
         for l in audit_cache.open("r", encoding="utf-8"):
             if l.strip():
                 r = json.loads(l)
-                audits_by_id[r["source_flow_id"]] = r
+                sid = r["source_flow_id"]
+                if sid in proposals_by_id and r.get("review_key") == review_key(
+                    item_by_id[sid], proposal=proposals_by_id[sid]
+                ):
+                    audits_by_id[sid] = r
 
-    item_by_id = {x["source_flow_id"]: x for x in todo_all}
     to_audit = [
         p
         for sid, p in proposals_by_id.items()
@@ -250,6 +265,7 @@ def main() -> None:
                 "proposed_canonical_name": cand.get("base_name", p.get("canonical_name")),
                 "proposed_canonical_cas": cand.get("cas", ""),
                 "proposed_canonical_sub": cand.get("sub", ""),
+                "classification": cand["cls_str"],
                 "engine1_reason": p.get("reason", ""),
             })
         prompt = ADVERSARIAL_RULES + "\n\nPROPOSALS TO AUDIT:\n" + json.dumps(compact, ensure_ascii=False)
@@ -258,11 +274,12 @@ def main() -> None:
         with audit_cache.open("a", encoding="utf-8") as fh:
             for r in rows:
                 sid = str(r.get("source_flow_id") or "").lower()
-                if sid not in item_by_id:
+                if sid not in {p["source_flow_id"] for p in batch}:
                     continue
                 rec = {
                     "source_flow_id": sid,
-                    "approve": bool(r.get("approve")),
+                    "approve": r.get("approve") is True,
+                    "review_key": review_key(item_by_id[sid], proposal=proposals_by_id[sid]),
                     "reason": r.get("reason", ""),
                 }
                 audits_by_id[sid] = rec
@@ -277,7 +294,7 @@ def main() -> None:
             continue
         aud = audits_by_id.get(sid)
         src = item_by_id.get(sid, {})
-        if aud and aud.get("approve"):
+        if aud and aud.get("approve") is True:
             approved_rows.append({
                 "source_flow_id": sid,
                 "source_name": src.get("source_name", ""),
@@ -287,6 +304,7 @@ def main() -> None:
                 "usage_exchanges": src.get("usage_exchanges", 0),
                 "decision": "reuse_existing_reference",
                 "tier": "tier4_dual_engine_ai_consensus",
+                "review_key": review_key(src),
                 "canonical_id": p["canonical_id"],
                 "canonical_version": p["canonical_version"],
                 "canonical_name": p["canonical_name"],

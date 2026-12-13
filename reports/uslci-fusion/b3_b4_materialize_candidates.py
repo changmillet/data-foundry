@@ -40,6 +40,8 @@ for _p in (str(_SCRIPT_DIR), str(_REPORTS_DIR)):
         sys.path.insert(0, _p)
 import _common  # noqa: E402
 from _fusion_lib import ef_guards  # noqa: E402
+from b4_ai_ef_matcher import review_key  # noqa: E402
+from b4_elementary_flow_resolver import clean_cas, fp_dim_from_olca_flow, identity_conflict, reference_pool_key  # noqa: E402
 
 
 NS_USLCI_UPGRADE = uuid.UUID("7f3b8c90-2e4a-5a1d-9c6b-8e4f1a2b3c4d")
@@ -789,6 +791,77 @@ def build_coproduct_tidas_process(
     return doc
 
 
+def checked_cpc_decisions(report: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    if (
+        report.get("status") != "completed" or report.get("manual_review_count") != 0
+        or report.get("manual_review_flows") or not report.get("decisions")
+        or len(report["decisions"]) != report.get("total_product_waste_flows")
+    ):
+        raise ValueError("CPC classification incomplete or stale, review the B4 roster before materialization")
+    return report["decisions"]
+
+
+def load_ef_decisions(res_dir: Path, sources: Mapping[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Reject stale consensus artifacts, including files left by an earlier resolver run."""
+    def read_rows(path: Path):
+        with path.open(encoding="utf-8") as fh:
+            for line in fh:
+                if line.strip():
+                    yield json.loads(line)
+
+    pool_key = reference_pool_key(res_dir.parent / "snapshot_stage_a_03")
+
+    def validate_source(sid: str, row: dict[str, Any]) -> None:
+        src = sources.get(sid) or {}
+        if (
+            row.get("reference_pool") != pool_key
+            or src.get("flowType") != "ELEMENTARY_FLOW"
+            or fp_dim_from_olca_flow(src) != row.get("source_dim")
+            or clean_cas(src.get("cas")) != row.get("source_cas")
+            or str(src.get("name") or "").strip() != row.get("source_name")
+            or str(src.get("category") or "").strip() != row.get("source_category")
+        ):
+            raise ValueError(f"stale source identity for {sid}, rerun B4")
+
+    results: dict[str, dict[str, Any]] = {}
+    deterministic = res_dir / "ef_decisions_deterministic.jsonl"
+    for row in read_rows(deterministic):
+        if row.get("decision") == "reuse_existing_reference" and row.get("canonical_id"):
+            sid = row["source_flow_id"].lower()
+            if sid in results:
+                raise ValueError(f"duplicate deterministic decision for {sid}")
+            validate_source(sid, row)
+            if not row.get("canonical_version") or "canonical_cas" not in row or not row.get("canonical_classification"):
+                raise ValueError(f"stale canonical evidence for {sid}, rerun B4")
+            target = {"cas": row["canonical_cas"], "cls_str": row["canonical_classification"],
+                      "base_name": row["canonical_name"]}
+            if identity_conflict(row["source_name"], row["source_category"], row["source_cas"], target):
+                raise ValueError(f"conflicting deterministic decision for {sid}")
+            results[sid] = row
+
+    consensus = res_dir / "ef_decisions_ai_verified.jsonl"
+    if not consensus.is_file():
+        return results
+    queue = {r["source_flow_id"]: r for r in read_rows(res_dir / "ef_ai_review_queue.jsonl")}
+    for row in read_rows(consensus):
+        sid = row["source_flow_id"].lower()
+        item = queue.get(sid)
+        if not item or sid in results or row.get("review_key") != review_key(item):
+            raise ValueError(f"stale or duplicate AI decision for {sid}, rerun B4 matching")
+        validate_source(sid, item)
+        cand = next((c for c in item["top_candidates"][:6] if c["id"] == row["canonical_id"]), None)
+        if (
+            not cand or not cand.get("cls_str") or cand.get("version") != row.get("canonical_version")
+            or row.get("decision") != "reuse_existing_reference" or row.get("unit_multiplier") != 1.0
+            or row.get("canonical_dim") != item["source_dim"] or cand["dim"] != item["source_dim"]
+            or cand["base_name"] != row.get("canonical_name")
+            or identity_conflict(item["source_name"], item["source_category"], item["source_cas"], cand)
+        ):
+            raise ValueError(f"stale or conflicting AI candidate for {sid}")
+        results[sid] = row
+    return results
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--enable-provider-flows", action="store_true", help="Approve A-P0-3 multi-provider flow disambiguation")
@@ -827,19 +900,11 @@ def main() -> None:
     db_procs = load_uslci_snapshot(snap_dir, "processes")
 
     # 4. Load B4 decisions
-    ef_map: dict[str, dict[str, Any]] = {}
-    for fname in ("ef_decisions_deterministic.jsonl", "ef_decisions_ai_verified.jsonl"):
-        p = res_dir / fname
-        if p.is_file():
-            for line in p.open("r", encoding="utf-8"):
-                if not line.strip():
-                    continue
-                r = json.loads(line)
-                if r.get("decision") == "reuse_existing_reference" and r.get("canonical_id"):
-                    ef_map[str(r["source_flow_id"]).lower()] = r
+    ef_map = load_ef_decisions(res_dir, src_flows)
 
     proc_cls = json.loads((res_dir / "process_classification_decisions.json").read_text(encoding="utf-8"))["decisions"]
-    flow_cls = json.loads((res_dir / "flow_classification_decisions.json").read_text(encoding="utf-8"))["decisions"]
+    flow_report = json.loads((res_dir / "flow_classification_decisions.json").read_text(encoding="utf-8"))
+    flow_cls = checked_cpc_decisions(flow_report)
     loc_dec = json.loads((res_dir / "location_normalization_decisions.json").read_text(encoding="utf-8"))["decisions_by_id"]
     sup_dec = json.loads((res_dir / "support_convergence_decisions.json").read_text(encoding="utf-8"))
     pub_ef_desc = json.loads((res_dir / "public_ef_short_descriptions.json").read_text(encoding="utf-8"))
@@ -1005,13 +1070,14 @@ def main() -> None:
                 nm["mixAndLocationTypes"] = make_lang_en(merged_mlt, 500)
             # Apply CPC 2.1 classification
             cdec = flow_cls.get(orig_flow_id)
-            if cdec:
-                dsi["classificationInformation"] = {
-                    "common:classification": {
-                        "@name": "CPC",
-                        "common:class": cdec["chain"],
-                    }
+            if not cdec or not cdec.get("chain"):
+                raise ValueError(f"Missing CPC decision for {orig_flow_id}")
+            dsi["classificationInformation"] = {
+                "common:classification": {
+                    "@name": "CPC",
+                    "common:class": cdec["chain"],
                 }
+            }
             # Fix geography.locationOfSupply to valid ILCD code if present
             geo = fi.get("geography")
             if isinstance(geo, dict) and "locationOfSupply" in geo:
