@@ -71,7 +71,8 @@ test("framed input binds exact frozen bytes, sections and immutable parsed conte
   for (const invalid of [
     raw.slice(0, -1),
     raw + line({}),
-    raw.replace("\n", "\r\n"),
+    marker.trimEnd() + "\r\n" + raw.slice(marker.length),
+    raw.slice(0, -1) + "\r\n",
     raw.replace("小样本", "新样本"),
     encode(frozen),
     encode(frozen, { document_count: 10001 }),
