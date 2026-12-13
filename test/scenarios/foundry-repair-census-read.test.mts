@@ -154,6 +154,11 @@ test("repair census uses the qualified authenticated read interface and retains 
           "declared_type:json->flowDataSet->modellingAndValidation->LCIMethod->typeOfDataSet",
         ),
       );
+    if (!projected && url.pathname.endsWith("/flows")) {
+      assert.equal(url.searchParams.get("version"), "eq.00.00.001");
+      assert.equal(url.searchParams.get("user_id"), "eq." + actor);
+      assert.equal(url.searchParams.get("state_code"), "eq.0");
+    }
     if (!projected) assert.equal(url.searchParams.get("id"), `in.(${id})`);
     return new Response(JSON.stringify(found ? [selected] : []), {
       status: 200,
@@ -200,5 +205,25 @@ test("repair census uses the qualified authenticated read interface and retains 
     reader.readDataPage({ table: "processes", state: 0, owner: id, offset: 0, limit: 100 }),
     { code: "repair_census_query_invalid" },
   );
+  const bound = {
+    table: "flows" as const,
+    state: 0 as const,
+    owner: actor,
+    ids: [id],
+    version: "00.00.001",
+    offset: 0,
+    limit: 100,
+  };
+  for (const invalid of [
+    { ...bound, version: "latest" },
+    { ...bound, owner: id },
+    { ...bound, table: "processes" as const },
+    { ...bound, ids: [id, id] },
+    { ...bound, projection: "dependencies" as const },
+    { ...bound, id },
+  ])
+    await assert.rejects(reader.readDataPage(invalid), { code: "repair_census_query_invalid" });
   assert.equal(reads, 16);
+  await reader.readDataPage(bound);
+  assert.equal(reads, 17);
 });

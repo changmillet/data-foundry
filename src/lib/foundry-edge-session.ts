@@ -167,7 +167,7 @@ export async function createFoundryEdgeActor(
         (input.state !== undefined && input.state !== 0 && input.state !== 100) ||
         (input.state === 0 && input.owner !== current.receipt.identity.user_id) ||
         (input.id === undefined && input.state === undefined) ||
-        (input.version !== undefined && input.id === undefined)
+        (input.version !== undefined && input.id === undefined && input.ids === undefined)
       )
         throw new FoundryContextError(
           "repair_census_query_invalid",
@@ -176,11 +176,13 @@ export async function createFoundryEdgeActor(
       const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
       if (
         (input.owner !== undefined && !uuid.test(input.owner)) ||
+        (input.version !== undefined &&
+          (typeof input.version !== "string" ||
+            !/^[0-9]{2}\.[0-9]{2}\.[0-9]{3}$/u.test(input.version))) ||
         (input.id !== undefined &&
           (!uuid.test(input.id) ||
-            (input.version === undefined
-              ? input.table !== "flows" || input.state === undefined
-              : !/^[0-9]{2}\.[0-9]{2}\.[0-9]{3}$/u.test(input.version))))
+            (input.version === undefined &&
+              (input.table !== "flows" || input.state === undefined))))
       )
         throw new FoundryContextError(
           "repair_census_query_invalid",
@@ -194,7 +196,8 @@ export async function createFoundryEdgeActor(
             new Set(input.ids).size !== input.ids.length ||
             input.ids.some((id) => !uuid.test(id)) ||
             input.id !== undefined ||
-            input.version !== undefined ||
+            (input.version !== undefined &&
+              (input.table !== "flows" || input.projection !== undefined)) ||
             input.state === undefined)) ||
         (input.projection !== undefined &&
           (input.projection !== "dependencies" ||

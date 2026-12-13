@@ -46,6 +46,7 @@ type Reader = (query: FoundryRepairCensusQuery) => Promise<FoundryRepairCensusPa
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const version = /^[0-9]{2}\.[0-9]{2}\.[0-9]{3}$/u;
 const maximumRows = 100_000;
+const maximumFramedFlowRows = 200_000;
 const MiB = 1024 * 1024;
 const originalLimits = { transfer: 1024 * MiB, projection: 64 * MiB, exact: 64 * MiB };
 const framedLimits = { transfer: 4096 * MiB, projection: 256 * MiB, exact: 1536 * MiB };
@@ -78,7 +79,7 @@ function identity(id: unknown, revision: unknown): string {
 function visible(row: Record<string, unknown>, actor: string): boolean {
   return row.state_code === 100 || (row.state_code === 0 && row.user_id === actor);
 }
-function records(page: FoundryRepairCensusPage, query: FoundryRepairCensusQuery) {
+function records(page: FoundryRepairCensusPage, query: FoundryRepairCensusQuery, rowLimit: number) {
   let parsed: unknown;
   try {
     parsed = JSON.parse(page.raw);
@@ -90,8 +91,8 @@ function records(page: FoundryRepairCensusPage, query: FoundryRepairCensusQuery)
   if (![200, 206].includes(page.status) || !range || rows.length > query.limit)
     reject("Repair census requires successful bounded pages with an exact Content-Range total.");
   const total = Number(range[3]);
-  if (!Number.isSafeInteger(total) || total > maximumRows || total < 0)
-    reject("Repair census exceeds the supported 100000-row scope or has an invalid exact count.");
+  if (!Number.isSafeInteger(total) || total > rowLimit || total < 0)
+    reject("Repair census exceeds its supported row scope or has an invalid exact count.");
   if (
     rows.length
       ? Number(range[1]) !== query.offset ||
@@ -400,6 +401,8 @@ export async function readFoundryRepairCensus(
     readPages = 0;
   const observations: CensusObservation[] = [];
   const budget = binding ? framedLimits : originalLimits;
+  const rowLimit = (table: FoundryRepairCensusQuery["table"], projection: boolean) =>
+    binding && projection && table === "flows" ? maximumFramedFlowRows : maximumRows;
   const charge = (bytes: number) => {
     transferredBytes += bytes;
     if (transferredBytes > budget.transfer)
@@ -424,7 +427,7 @@ export async function readFoundryRepairCensus(
       limits.set(key, Math.floor(input.limit / 2));
       return query(request);
     }
-    const parsed = records(page, input);
+    const parsed = records(page, input, rowLimit(input.table, Boolean(input.projection)));
     const type = Object.entries(tables).find(
       ([, table]) => table === input.table,
     )![0] as DatasetType;
@@ -453,6 +456,7 @@ export async function readFoundryRepairCensus(
     projection: boolean,
     retain: (row: Row, key: string) => T,
     ids?: readonly string[],
+    revision?: string,
   ) => {
     const found = new Map<string, T>();
     const groups = ids
@@ -469,6 +473,7 @@ export async function readFoundryRepairCensus(
           const page = await query({
             table: tables[type],
             ...(group ? { ids: group } : {}),
+            ...(revision ? { version: revision } : {}),
             ...(projection ? { projection: "dependencies" as const } : {}),
             state,
             ...(state === 0 ? { owner: actor } : {}),
@@ -482,6 +487,7 @@ export async function readFoundryRepairCensus(
             const key = identity(row.id, row.version);
             if (
               (group && !group.includes(String(row.id).toLowerCase())) ||
+              (revision !== undefined && row.version !== revision) ||
               key <= prior ||
               found.has(key) ||
               row.state_code !== state ||
@@ -490,8 +496,8 @@ export async function readFoundryRepairCensus(
               reject("Repair census contains unordered, duplicate or out-of-scope rows.");
             prior = key;
             found.set(key, retain(row, key));
-            if (found.size > maximumRows)
-              reject("Repair census combined visibility scope exceeds 100000 rows.");
+            if (found.size > rowLimit(tables[type], projection))
+              reject("Repair census exceeds its combined public and owner visibility scope.");
           }
           offset += page.rows.length;
           if (!page.rows.length && offset < total)
@@ -507,7 +513,11 @@ export async function readFoundryRepairCensus(
   });
   // Verify every full body while its page is resident. Preserve the original
   // sorted per-row digest without keeping a second copy of the entire family.
-  const match = async (type: "process" | "model", ids: readonly string[]) => {
+  const match = async (
+    type: "process" | "model" | "flow",
+    ids: readonly string[],
+    revision?: string,
+  ) => {
     const selected = expected.get(type) ?? new Map<string, Row>();
     const actual = await scan(
       type,
@@ -545,8 +555,9 @@ export async function readFoundryRepairCensus(
         return sha256Json(row);
       },
       ids,
+      revision,
     );
-    if (actual.size !== selected.size)
+    if (actual.size !== (revision ? ids.length : selected.size))
       reject(`Repair census ${type} membership differs from the frozen family.`);
     return actual;
   };
@@ -554,6 +565,23 @@ export async function readFoundryRepairCensus(
     const result = new Map<string, string>();
     for (const [type, items] of expected) {
       if (type === "process" || type === "model") continue;
+      if (binding && type === "flow") {
+        // Use a single exact version per group. This cannot introduce a
+        // Cartesian product of unselected historical revisions.
+        const groups = new Map<string, string[]>();
+        for (const item of items.values()) {
+          const selected = workflowObject(item.identity);
+          const revision = String(selected.version);
+          const ids = groups.get(revision) ?? [];
+          ids.push(String(selected.id).toLowerCase());
+          groups.set(revision, ids);
+        }
+        for (const [revision, ids] of groups) {
+          const checked = await match("flow", ids.sort(), revision);
+          for (const [key, hash] of checked) result.set("flow:" + key, hash);
+        }
+        continue;
+      }
       for (const [key, item] of items) {
         const selected = workflowObject(item.identity);
         const page = await query({

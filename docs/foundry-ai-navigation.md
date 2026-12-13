@@ -223,4 +223,4 @@ Managed original-entry adoption starts at `foundry-managed-host.ts`, `foundry-ma
 
 ## Scientific repair evidence
 
-Start with [the public repair protocol](public-runtime-contract.md#scientific-process-repair). `foundry-scientific-repair.ts` binds the reviewer, selected sources and trusted Worker. `foundry-repair-provider-frames.ts` reads the optional large-family format. `foundry-repair-census.ts` checks the complete authenticated directory and family before and after the change. See [native qualification](../test/README.md#native-scientific-repair-qualification) for isolated tests.
+Start with [the public repair protocol](public-runtime-contract.md#scientific-process-repair). `foundry-scientific-repair.ts` binds the reviewer, selected sources and trusted Worker. `foundry-repair-provider-frames.ts` reads the optional large-family format. `foundry-repair-census.ts` checks the complete authenticated directory and family before and after the change. Only its verified v2 Flow projection uses the larger directory limit. See [native qualification](../test/README.md#native-scientific-repair-qualification) for isolated tests.

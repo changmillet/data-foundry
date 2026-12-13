@@ -197,3 +197,128 @@ test("framed census shrinks only oversize reads without advancing, retains doubl
     /omits a connected family/u,
   );
 });
+
+test("only verified v2 can scan a six-figure Flow directory with both visibility classes", async (t) => {
+  const input = readFramedWorkerInput(fixture(t)(encode(line(metadata) + body)));
+  const rows = { public: 105557, owner: 3551 };
+  let flowPages = 0;
+  const read = async (query: FoundryRepairCensusQuery) => {
+    if (query.table === "flows") {
+      assert.equal(query.projection, "dependencies");
+      const total = query.state === 100 ? rows.public : rows.owner;
+      const visible = Math.min(query.limit, total - query.offset);
+      assert.ok(visible > 0);
+      flowPages++;
+      return {
+        status: 206,
+        contentRange: [query.offset, query.offset + visible - 1].join("-") + "/" + total,
+        raw: JSON.stringify(
+          Array.from({ length: visible }, (_, n) => ({
+            id:
+              (query.state === 100 ? "00000000" : "11111111") +
+              "-0000-4000-8000-" +
+              String(query.offset + n).padStart(12, "0"),
+            state_code: query.state,
+            version,
+            user_id: actor,
+            declared_type: "Elementary flow",
+          })),
+        ),
+      };
+    }
+    const owned = query.table === "processes" && query.state === 0;
+    return {
+      status: 200,
+      contentRange: owned ? "0-0/1" : "*/0",
+      raw: JSON.stringify(owned ? [{ ...eligibility, id, version, json: document }] : []),
+    };
+  };
+  const observe = () => {};
+  await assert.rejects(
+    readFoundryRepairCensus({ ...input }, actor, read, "before", observe),
+    /scope|count/u,
+  );
+  flowPages = 0;
+  const checked = await readFoundryRepairCensus(input, actor, read, "before", observe);
+  assert.equal(checked.proof.directory_flow_rows, rows.public + rows.owner);
+  assert.equal(flowPages, 2 * (Math.ceil(rows.public / 100) + Math.ceil(rows.owner / 100)));
+  assert.equal(checked.proof.process_rows, 1);
+  for (const [table, count] of [
+    ["processes", 100001],
+    ["flows", 200001],
+  ] as const) {
+    await assert.rejects(
+      readFoundryRepairCensus(
+        input,
+        actor,
+        async (q) =>
+          q.table === table ? { status: 206, raw: "[{}]", contentRange: "0-0/" + count } : read(q),
+        "before",
+        observe,
+      ),
+      /scope|count/u,
+    );
+  }
+});
+
+test("framed exact Flow reads group only selected revisions and reject missing, changed or substituted versions", async (t) => {
+  const current = Array.from({ length: 101 }, (_, n) => ({
+    id: "dddddddd-0000-4000-8000-" + String(n).padStart(12, "0"),
+    version,
+    user_id: actor,
+    state_code: n === 0 ? 0 : 100,
+    json: { value: n },
+  }));
+  const rows = [{ ...current[0], version: "00.00.001" }, ...current];
+  const frozen =
+    line(metadata) +
+    body +
+    rows
+      .map(({ id, version, json, ...rest }) =>
+        line({ identity: { dataset_type: "flow", id, version }, document: json, ...rest }),
+      )
+      .join("");
+  const input = readFramedWorkerInput(
+    fixture(t)(encode(frozen, { document_count: rows.length + 1 })),
+  );
+  let reads = 0,
+    mutation = "";
+  const read = async (q: FoundryRepairCensusQuery) => {
+    let data: Record<string, unknown>[] = [];
+    if (q.table === "processes" && q.state === 0)
+      data = [{ ...eligibility, id, version, json: document }];
+    if (q.table === "flows") {
+      if (!q.projection) {
+        reads++;
+        assert.ok(q.ids && q.ids.length <= 100 && q.version && q.id === undefined);
+        for (const id of q.ids) assert.ok(rows.some((x) => x.id === id && x.version === q.version));
+      }
+      data = rows.filter(
+        (x) =>
+          x.state_code === q.state &&
+          (!q.ids || q.ids.includes(x.id)) &&
+          (!q.version || x.version === q.version),
+      );
+      if (!q.projection && data.length > 1) {
+        if (mutation === "version") data[0] = { ...data[0], version: "02.00.000" };
+        if (mutation === "omit") data.shift();
+        if (mutation === "content") data[0] = { ...data[0], json: { changed: true } };
+      }
+    }
+    const docs = data.slice(q.offset, q.offset + Math.min(q.limit, 63));
+    return {
+      status: 200,
+      raw: JSON.stringify(docs),
+      contentRange: data.length
+        ? [q.offset, q.offset + docs.length - 1].join("-") + "/" + data.length
+        : "*/0",
+    };
+  };
+  const verify = () => readFoundryRepairCensus(input, actor, read, "before", () => {});
+  assert.equal((await verify()).proof.exact_support_rows, 102);
+  assert.ok(reads <= 14);
+  for (const value of ["version", "omit", "content"]) {
+    mutation = value;
+    await assert.rejects(verify(), { code: "repair_census_unproven" });
+  }
+});
