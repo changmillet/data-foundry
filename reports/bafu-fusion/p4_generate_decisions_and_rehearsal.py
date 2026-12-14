@@ -14,8 +14,8 @@ Generates:
        - wave3_t11_orphans_decisions.csv(post-cleaning 0-inbound orphans, separate T2 approval, excludes st=100)
   2. Live read-only pre-image snapshot + deterministic rollback SQL + no-inner-COMMIT
      P4.2 Rollback Rehearsal SQL pack (`p4_rehearsal/01-rehearsal-pilot25.sql`).
-  3. Full offline Fail-Closed verification against `validate_decision_manifest.py`
-     (`--scope-profile bafu-owner-draft`), `validate_tidas_paths.py`, and dual TIDAS schemas.
+  3. Offline structural checks of pending rows, extracted SQL intents, scope guards,
+     schema paths and both TIDAS schemas. Approval reconciliation remains with Console.
 
 Strictly READ-ONLY against PostgreSQL (never commits database writes).
 """
@@ -23,7 +23,6 @@ Strictly READ-ONLY against PostgreSQL (never commits database writes).
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-import csv
 from datetime import datetime, timezone
 import gzip
 import hashlib
@@ -31,7 +30,6 @@ import json
 import os
 from pathlib import Path
 import sys
-import tempfile
 from typing import Any
 
 import psycopg
@@ -55,6 +53,7 @@ for p in (str(SCRIPT_DIR), str(CONSOLE_ROOT / "workflows/database-change/contrac
         sys.path.insert(0, p)
 
 import p3_design_and_sim_all as p3  # noqa: E402
+import decision_evidence as evidence  # noqa: E402
 import validate_decision_manifest as vdm  # noqa: E402
 import validate_tidas_documents as vtd  # noqa: E402
 import validate_tidas_paths as vtp  # noqa: E402
@@ -115,16 +114,9 @@ def sql_quote(s: str) -> str:
 
 
 def write_decisions_csv(path: Path, rows: list[dict[str, Any]]) -> dict[str, Any]:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8", newline="") as fh:
-        w = csv.DictWriter(fh, fieldnames=list(vdm.DECISION_CSV_COLUMNS))
-        w.writeheader()
-        for r in rows:
-            full = {c: "" for c in vdm.DECISION_CSV_COLUMNS}
-            full.update({k: ("" if v is None else str(v)) for k, v in r.items()})
-            # HARD INVARIANT: Never self-approve human_verdict!
-            assert full["human_verdict"] == "PENDING", f"Refusing non-PENDING verdict in {path.name}: {full['decision_id']}"
-            w.writerow(full)
+    if tuple(vdm.DECISION_CSV_COLUMNS) != evidence.COLUMNS:
+        raise RuntimeError("Console decision schema changed")
+    evidence.write_pending(path, rows)
     parsed, violations = vdm.load_decision_manifest(path)
     if violations:
         raise RuntimeError(
@@ -1297,30 +1289,8 @@ def main() -> int:
     if scope_viols:
         raise RuntimeError("validate_bafu_sql_scope_guards rejected rehearsal SQL: " + "; ".join(v.format() for v in scope_viols[:10]))
 
-    # Reconcile SQL pack against a temporary rehearsal-only approved copy of pilot25_decisions.csv
-    # (NEVER mutates the real PENDING pilot25_decisions.csv!)
-    with tempfile.TemporaryDirectory() as tmpdir:
-        tmp_csv = Path(tmpdir) / "rehearsal_only_approved_pilot25.csv"
-        with pilot_csv_path.open("r", encoding="utf-8", newline="") as fin, tmp_csv.open(
-            "w", encoding="utf-8", newline=""
-        ) as fout:
-            reader = csv.DictReader(fin)
-            writer = csv.DictWriter(fout, fieldnames=reader.fieldnames or list(vdm.DECISION_CSV_COLUMNS))
-            writer.writeheader()
-            for r in reader:
-                r["human_verdict"] = "APPROVE"
-                writer.writerow(r)
-        dm_summary, dm_viols = vdm.validate_sql_pack_against_manifest(
-            [rehearsal_sql_path],
-            tmp_csv,
-            repo_root=CONSOLE_ROOT,
-            scope_profile="bafu-owner-draft",
-        )
-        if dm_viols:
-            raise RuntimeError(
-                "validate_sql_pack_against_manifest rejected rehearsal SQL: "
-                + "; ".join(v.format() for v in dm_viols[:10])
-            )
+    # Extract actual statements, without treating a pending row as approved.
+    dm_summary = evidence.compare_pilot(pilot_rows, vdm.extract_sql_write_intents(rehearsal_sql_path))
 
     out_summary = {
         "schema_version": "bafu.p4_decisions_and_pilot_summary.v1",
@@ -1338,7 +1308,7 @@ def main() -> int:
             "offline_gates": {
                 "validate_tidas_paths": "PASSED (0 violations)",
                 "validate_bafu_sql_scope_guards": "PASSED (0 violations)",
-                "validate_decision_manifest_rehearsal_copy": dm_summary,
+                "pending_pilot_correspondence": dm_summary,
                 "dual_schema_pilot25": f"PASSED ({total_pilot}/{total_pilot})",
             },
         },
@@ -1350,7 +1320,7 @@ def main() -> int:
     for k, info in manifest_summaries.items():
         print(f"  - {info['filename']:34s} | rows={info['row_count']:6,d} | verdicts={info['verdicts']} | sha256={info['sha256'][:12]}")
     print(f"[P4] Pilot 25 themes covered: {out_summary['pilot25']['covered_themes']}")
-    print(f"[P4] Offline gates PASSED -> {summary_path}")
+    print(f"[P4] Offline checks only. Console review and approval reconciliation pending -> {summary_path}")
     return 0
 
 
