@@ -231,7 +231,9 @@ def load_console_env(
     """Load `$LCA_DATA_CONSOLE_ROOT/.env.main.local` cleanly into a copy of the environment.
 
     Never prints or logs secret values. Existing environment variables take precedence
-    unless `override_existing=True`.
+    unless `override_existing=True`. Explicitly cleared connection settings remain
+    cleared. A writer-only environment cannot borrow a reader from the default file.
+    `require_db_url` requires the read URL; offline callers can disable that check.
     """
     active_base = dict(os.environ if base_env is None else base_env)
     resolved_console = (
@@ -241,17 +243,23 @@ def load_console_env(
     )
     env_file = resolved_console / env_filename
     merged = dict(active_base)
+    reader_key = "SUPABASE_DB_READONLY_URL"
+    connection_keys = {reader_key, "SUPABASE_DB_URL"}
+    if "SUPABASE_DB_URL" in merged:
+        merged.setdefault(reader_key, "")
     if env_file.exists():
         loaded = parse_dotenv_file(env_file)
         for key, value in loaded.items():
+            if key in connection_keys and key in merged and not merged[key].strip():
+                continue
             if override_existing or not merged.get(key):
                 merged[key] = value
 
-    if require_db_url and not (
-        merged.get("SUPABASE_DB_READONLY_URL") or merged.get("SUPABASE_DB_URL")
-    ):
+    # Preserve absence through another consumer's environment merge as well.
+    merged.setdefault(reader_key, "")
+    if require_db_url and not merged[reader_key].strip():
         raise RuntimeError(
-            "Missing SUPABASE_DB_READONLY_URL / SUPABASE_DB_URL after loading "
+            "Missing SUPABASE_DB_READONLY_URL after loading "
             f"{env_filename} from {resolved_console}. Configure a read-only connection "
             "URL before running database reads."
         )

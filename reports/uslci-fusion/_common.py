@@ -100,14 +100,12 @@ def _import_console_modules(console_root: Path) -> tuple[Any, Any]:
 
 
 def load_console_env(console_root: Path) -> dict[str, str]:
-    _, run_sql_pack = _import_console_modules(console_root)
-    env = dict(run_sql_pack.load_env(console_root))
-    if not (env.get("SUPABASE_DB_READONLY_URL") or env.get("SUPABASE_DB_URL")):
-        raise RuntimeError(
-            "Missing SUPABASE_DB_READONLY_URL / SUPABASE_DB_URL in environment. "
-            "Source $LCA_DATA_CONSOLE_ROOT/.env.main.local before running."
-        )
-    return env
+    reports_dir = str(Path(__file__).resolve().parents[1])
+    if reports_dir not in sys.path:
+        sys.path.insert(0, reports_dir)
+    from _fusion_lib import env as fusion_env
+
+    return fusion_env.load_console_env(console_root, env_filename=".env")
 
 
 def open_readonly_pool(
@@ -119,8 +117,8 @@ def open_readonly_pool(
     if workers < 1 or workers > 3:
         raise ValueError(f"Remote DB workers must be in 1..3, got {workers}")
     console_root = resolve_console_root()
-    layer0_cache, _ = _import_console_modules(console_root)
     env = load_console_env(console_root)
+    layer0_cache, _ = _import_console_modules(console_root)
     pool = layer0_cache.ReadOnlyPool(
         env=env,
         repo_root=console_root,
