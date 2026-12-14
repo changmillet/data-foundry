@@ -35,6 +35,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import _db  # noqa: E402
+import zh_flow_evidence as evidence  # noqa: E402
 import zh_p2_translate_full_context as tfc  # noqa: E402
 
 
@@ -61,20 +62,18 @@ def main() -> int:
     sources = load_gz(asm_dir / "sources_zh.jsonl.gz")
     fps = load_gz(asm_dir / "flowproperties_zh.jsonl.gz")
     ugs = load_gz(asm_dir / "unitgroups_zh.jsonl.gz")
-    flow_by_id = {r["id"]: r for r in flows}
+    flow_by_key = evidence.index_flows(flows)
 
     # Stratified sample 70 processes across top-level ISIC sectors
     by_sector: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    paired_fids: set[str] = set()
+    paired_keys: set[evidence.Key] = set()
     for pr in procs:
         body = pr["json_ordered"]["processDataSet"]
         dsi = body["processInformation"]["dataSetInformation"]
         cls = tfc.as_list(((dsi.get("classificationInformation") or {}).get("common:classification") or {}).get("common:class"))
         sec = str(cls[0].get("#text") if cls and isinstance(cls[0], dict) else "Other")
         by_sector[sec].append(pr)
-        rfid = tfc.extract_process_ref_flow_id(pr)
-        if rfid:
-            paired_fids.add(rfid)
+        paired_keys.add(evidence.reference_flow(pr))
 
     sampled_procs: list[dict[str, Any]] = []
     sectors = sorted(by_sector.keys())
@@ -96,8 +95,7 @@ def main() -> int:
         pi = body["processInformation"]
         dsi = pi["dataSetInformation"]
         nm = dsi["name"]
-        rfid = tfc.extract_process_ref_flow_id(pr)
-        fr = flow_by_id.get(rfid)
+        fr = flow_by_key[evidence.reference_flow(pr)]
         f_bn = lang_pair(fr["json_ordered"]["flowDataSet"]["flowInformation"]["dataSetInformation"]["name"]["baseName"]) if fr else {}
         exs = tfc.as_list((body.get("exchanges") or {}).get("exchange"))
         ex_sample = None
@@ -125,10 +123,10 @@ def main() -> int:
 
     unpaired_efs = [
         f for f in flows
-        if f["id"] not in paired_fids
+        if (f["id"], f["version"]) not in paired_keys
         and ((f["json_ordered"]["flowDataSet"].get("modellingAndValidation") or {}).get("LCIMethod") or {}).get("typeOfDataSet") == "Elementary flow"
     ]
-    unpaired_pfs = [f for f in flows if f["id"] not in paired_fids and f not in unpaired_efs]
+    unpaired_pfs = [f for f in flows if (f["id"], f["version"]) not in paired_keys and f not in unpaired_efs]
     rng.shuffle(unpaired_efs)
     rng.shuffle(unpaired_pfs)
     for f in unpaired_efs[:10] + unpaired_pfs[:5]:

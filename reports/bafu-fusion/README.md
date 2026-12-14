@@ -32,6 +32,22 @@ Both P3 rounds compare EF climate scores per process quantitative reference. Eac
 - `zh_p4_execute_zh_waves.py`: Governed Plan Revision `v3.6` SQL-lane wave executor (Console decision manifest validation, live `BEGIN ... ROLLBACK` rehearsal, full pre-image backups, 25-row pilot + readback, and `<= 25`/shard atomic execution with optimistic MD5 locking, trigger sync, and `private.command_audit_log`).
 - `zh_p5_live_verify_and_report.py`: Read-only live 8-gate post-commit verifier, 120-row stratified bit-exact readback prover, and Markdown + Excel QA report generator.
 
+### Flow identity during localization
+
+Use the exact flow UUID and version on each exchange throughout profiling,
+translation, assembly and semantic sampling. Count references absent from both
+snapshots as unresolved. Standalone flow and paired process translation replies
+must echo the requested ID and version once. Missing or repeated keys go through
+the bounded retry path. Unresolved batches fail the stage.
+
+New local process checkpoints store the reference flow version. Older caches
+can recover it from the corresponding previously assembled process in the
+same workspace. Preserve that archive when resuming. If it is absent, run the
+process translation stage for unresolved entries before assembly. A changed
+pairing requires a fresh checkpoint. Within one flow revision the existing
+first-process convention still applies. A locally translated label provides
+no authorization to update the public flow or its canonical name.
+
 ## Ownership & Boundaries
 
 - Follows the `reports/bafu-import/` Python reporting precedent in `foundry`.
