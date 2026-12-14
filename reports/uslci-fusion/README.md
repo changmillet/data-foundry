@@ -83,3 +83,22 @@ export USLCI_OWNER_USER_ID=5c784552-09a5-43dc-b704-b96ed3239ecd
 ```
 
 Load read-only database connection variables from `$LCA_DATA_CONSOLE_ROOT/.env.main.local` in the shell before invoking read-only analysis scripts (`set -a; . "$LCA_DATA_CONSOLE_ROOT/.env.main.local"; set +a`). Never echo, log, or commit credential values.
+
+## Co-product allocation checks
+
+B3 derives the selected co-product from its original exchange and the
+declared allocation targets. Keep the source allocation method fixed.
+A missing share for that co-product in a valid allocation vector contributes
+zero. The single legacy targetless full share belongs to the parent reference.
+Duplicate or unknown targets, invalid percentages and unbalanced vectors stop
+materialization. Check the B2 source record before retrying.
+
+The TIDAS Perc format allows at most three fractional digits. B3 scales
+declared exchange quantities using decimal arithmetic and rounds only the final
+product to the documented 38 significant digits of a TIDAS Real, using
+half-even rounding. Non-finite amounts and products outside the finite
+nonzero Worker range stop the run. A regenerated candidate may therefore
+retain more digits than a historical 12-digit document. Compare exact source
+and reference identities, exchange membership, quantities and scores before
+proposing any data correction. A changed rendering alone carries no write
+authority.

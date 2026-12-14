@@ -25,8 +25,10 @@ from collections import Counter, defaultdict
 from collections.abc import Collection, Mapping
 import copy
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN, localcontext
 import gzip
 import json
+import math
 from pathlib import Path
 import re
 import sys
@@ -631,6 +633,76 @@ def compute_coproduct_specs(src_procs: dict[str, dict[str, Any]]) -> list[dict[s
     return specs
 
 
+def _finite_decimal(raw: Any) -> Decimal:
+    """Require a decimal quantity in the finite, representable Worker range."""
+    text = str(raw).strip()
+    if not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", text):
+        raise ValueError("invalid co-product quantity")
+    try:
+        value = Decimal(text)
+    except InvalidOperation as exc:
+        raise ValueError("invalid co-product quantity") from exc
+    approx = float(value)
+    if not math.isfinite(approx) or (value and not approx):
+        raise ValueError("co-product quantity outside supported numeric range")
+    return value
+
+
+def _shares(exchange: dict[str, Any], ids: set[str], pivot: str) -> dict[str, Decimal]:
+    """Validate all declared targets, including those outside the child being built."""
+    if "allocations" not in exchange:
+        return {}
+    group = exchange["allocations"]
+    if not isinstance(group, dict) or "allocation" not in group:
+        raise ValueError("missing allocations.allocation")
+    raw = group["allocation"]
+    if raw == {}:
+        return {}
+    entries = as_list(raw)
+    if not entries or not all(isinstance(entry, dict) for entry in entries):
+        raise ValueError("invalid allocation entries")
+    shares = {}
+    for entry in entries:
+        target = entry.get("@internalReferenceToCoProduct")
+        value = entry.get("@allocatedFraction")
+        if len(entries) == 1 and "@internalReferenceToCoProduct" not in entry:
+            # The sole legacy targetless 100% entry belongs to the parent reference.
+            if str(value).strip() == "100%" or _finite_decimal(value) == 100:
+                return {pivot: Decimal(100)}
+            raise ValueError("ambiguous targetless allocation")
+        if not isinstance(target, str) or target.strip() not in ids or target.strip() in shares:
+            raise ValueError("missing, unknown or duplicate allocation target")
+        # B2 uses TIDAS Perc (five digits total, at most three fractional).
+        # Reject an unsupported precision instead of treating it as a sparse zero.
+        if not re.fullmatch(r"[+-]?(?:[0-9]{1,5}|[0-9]{1,4}\.[0-9]|[0-9]{1,3}\.[0-9]{2}|[0-9]{1,2}\.[0-9]{3})", str(value)):
+            raise ValueError("invalid TIDAS allocation percentage")
+        percent = _finite_decimal(value)
+        if not 0 <= percent <= 100:
+            raise ValueError("allocation outside 0..100 percent")
+        shares[target.strip()] = percent
+    # Worker ALLOCATION_SUM_TOLERANCE expressed here in percentage points.
+    if abs(sum(shares.values()) - 100) > Decimal("0.0010000001"):
+        raise ValueError("allocation percentages must sum to 100")
+    return shares
+
+
+def _allocated_amount(raw: Any, percent: Decimal) -> str:
+    value = _finite_decimal(raw)
+    with localcontext() as context:
+        context.prec = len(value.as_tuple().digits) + len(percent.as_tuple().digits)
+        result = (value * percent).scaleb(-2)
+        if result == 0:
+            return "0"
+        # Keep the historical rendering when it preserves the exact product.
+        compact = fmt_num(float(_finite_decimal(result)))
+        if Decimal(compact) == result:
+            return compact
+        # One final rounding at the documented precision of a TIDAS Real.
+        context.prec = 38
+        context.rounding = ROUND_HALF_EVEN
+        return str(result.normalize())
+
+
 def build_coproduct_tidas_process(
     parent_doc: dict[str, Any],
     *,
@@ -670,24 +742,18 @@ def build_coproduct_tidas_process(
         str(idx + 1): sex for idx, sex in enumerate(parent_src.get("exchanges") or [])
     }
 
-    # Pass 1: Collect ALL `@internalReferenceToCoProduct` allocation target IIDs first.
-    alloc_target_iids: set[str] = set()
-    coprod_iids: set[str] = set()
-    if qref_iid:
-        coprod_iids.add(qref_iid)
-    for ex in exs:
-        allocs = as_list(((ex.get("allocations") or {}).get("allocation")))
-        for a in allocs:
-            if isinstance(a, dict) and a.get("@internalReferenceToCoProduct"):
-                aiid = str(a["@internalReferenceToCoProduct"])
-                alloc_target_iids.add(aiid)
-                coprod_iids.add(aiid)
+    by_id = {str(x.get("@dataSetInternalID") or "").strip(): x for x in exs}
+    if not qref_iid or qref_iid not in by_id or "" in by_id or len(by_id) != len(exs):
+        raise ValueError("co-product split requires unique exchange IDs and a valid parent reference")
+    ids = set(by_id)
+    shares = {iid: _shares(ex, ids, qref_iid) for iid, ex in by_id.items()}
+    alloc_target_iids = {target for allocation in shares.values() for target in allocation}
+    coprod_iids = alloc_target_iids | {qref_iid}
 
     # Pass 2 (C-07): Strictly enforce provider direction by flow type (Product -> Output, Waste -> Input),
     # exclude avoided products and non-positive amounts, and PREFER `@internalReferenceToCoProduct` matches!
-    provider_candidates: list[tuple[int, int, float, str, float]] = []
-    for ex in exs:
-        iid = str(ex.get("@dataSetInternalID") or "")
+    provider_candidates: list[tuple[int, int, Decimal, str]] = []
+    for iid, ex in by_id.items():
         ref = ex.get("referenceToFlowDataSet") or {}
         fid = str(ref.get("@refObjectId") or "").lower()
         if fid != coprod_flow_id.lower():
@@ -703,15 +769,12 @@ def build_coproduct_tidas_process(
             s_fid = str(((sex.get("flow") or {}).get("@id") or "")).lower()
             if (not s_fid or s_fid == fid) and bool(sex.get("isAvoidedProduct")):
                 continue
-        try:
-            amt = float(str(ex.get("resultingAmount") if ex.get("resultingAmount") is not None else ex.get("meanAmount") or "0"))
-        except ValueError:
-            amt = 0.0
+        amt = _finite_decimal(next((ex[k] for k in ("resultingAmount", "meanAmount", "meanValue") if k in ex), None))
         if amt <= 0.0:
             continue
         is_alloc_target = 1 if iid in alloc_target_iids else 0
         is_non_qref = 1 if iid != qref_iid else 0
-        provider_candidates.append((is_alloc_target, is_non_qref, amt, iid, amt))
+        provider_candidates.append((is_alloc_target, is_non_qref, amt, iid))
 
     if not provider_candidates:
         raise RuntimeError(
@@ -722,16 +785,11 @@ def build_coproduct_tidas_process(
     # Highest priority: allocation target -> non-parent-QRef -> largest positive amount -> deterministic iid
     provider_candidates.sort(key=lambda item: (-item[0], -item[1], -item[2], item[3]))
     target_iid = provider_candidates[0][3]
-    target_ex_amt = provider_candidates[0][4]
+    target_ex_amt = _allocated_amount(provider_candidates[0][2], Decimal(100))
     coprod_iids.add(target_iid)
 
-    # Check if parent had any explicit allocation entries for target_iid
-    has_alloc_entries = target_iid in alloc_target_iids
-
-    # Build allocated single-QRef exchange list
     new_exs: list[dict[str, Any]] = []
-    for ex in exs:
-        iid = str(ex.get("@dataSetInternalID") or "")
+    for iid, ex in by_id.items():
         if iid == target_iid:
             ex_copy = copy.deepcopy(ex)
             ex_copy.pop("allocations", None)
@@ -741,50 +799,30 @@ def build_coproduct_tidas_process(
             # Drop competing co-products (including parent's primary QRef)
             continue
 
-        # Determine allocation fraction for this exchange toward target_iid
-        allocs = [a for a in as_list(((ex.get("allocations") or {}).get("allocation"))) if isinstance(a, dict)]
-        frac: float | None = None
-        for a in allocs:
-            if str(a.get("@internalReferenceToCoProduct") or "") == target_iid:
-                try:
-                    frac = float(str(a.get("@allocatedFraction") or "0")) / 100.0
-                except ValueError:
-                    frac = 0.0
-                break
-        if frac is None:
-            if allocs or has_alloc_entries:
-                # Exchange has allocation factors for OTHER co-products (or parent is allocated and target has 0% share)
-                frac = 0.0
-            else:
-                # Parent has NO allocation factors at all (e.g. unallocated byproduct like Tailings) -> 0% burden
-                frac = 0.0
-
-        if abs(frac) <= 1e-15:
+        percent = shares[iid].get(target_iid)
+        if percent is None or percent == 0:
             continue
-
         ex_copy = copy.deepcopy(ex)
         ex_copy.pop("allocations", None)
-        for field in ("meanAmount", "resultingAmount", "minimumAmount", "maximumAmount"):
-            if field in ex_copy and ex_copy[field] is not None:
-                try:
-                    v = float(str(ex_copy[field])) * frac
-                    ex_copy[field] = fmt_num(v)
-                except ValueError:
-                    pass
+        if not any(key in ex_copy for key in ("meanAmount", "resultingAmount", "meanValue")):
+            raise ValueError("allocated exchange has no quantity")
+        for field in ("meanAmount", "resultingAmount", "meanValue", "minimumAmount", "maximumAmount"):
+            if field in ex_copy:
+                ex_copy[field] = _allocated_amount(ex_copy[field], percent)
         new_exs.append(ex_copy)
 
     # Set QRef to target_iid and update functionalUnitOrOther for the co-product
     qref = pi.setdefault("quantitativeReference", {})
     qref["@type"] = "Reference flow(s)"
     qref["referenceToReferenceFlow"] = target_iid
-    qref["functionalUnitOrOther"] = make_lang_en(f"{fmt_num(target_ex_amt)} {coprod_flow_name}", 500)
+    qref["functionalUnitOrOther"] = make_lang_en(f"{target_ex_amt} {coprod_flow_name}", 500)
     pds["exchanges"] = {"exchange": new_exs}
 
     # Document provenance concisely in generalComment
     parent_uuid = str(parent_src.get("@id") or "").lower()
     note = (
         f"Allocated single-reference co-product dataset derived deterministically from multi-output "
-        f"USLCI process {parent_uuid} ({parent_bn}) for co-product '{coprod_flow_name}' (amount={fmt_num(target_ex_amt)})."
+        f"USLCI process {parent_uuid} ({parent_bn}) for co-product '{coprod_flow_name}' (amount={target_ex_amt})."
     )
     old_gc = get_en_text(dsi.get("common:generalComment"))
     dsi["common:generalComment"] = make_lang_en(f"{note} {old_gc}".strip(), 4000)

@@ -79,6 +79,85 @@ def _make_exchange(
     return ex
 
 
+class CoproductShareTests(unittest.TestCase):
+    def split(self, entries, amount="1", *, reference="2", additional=None):
+        parent = _make_tidas_process_doc("parent", qref_iid="1", exchanges=[
+            _make_exchange("1", "main", "Output", "1"),
+            _make_exchange("2", "co", "Output", reference),
+            _make_exchange("3", "raw", "Input", amount),
+        ])
+        raw = parent["processDataSet"]["exchanges"]["exchange"][2]
+        if entries is not None:
+            raw["allocations"] = {"allocation": entries}
+        raw.update(additional or {})
+        before = json.dumps(parent, sort_keys=True)
+        try:
+            child = uslci_b3.build_coproduct_tidas_process(
+                parent, coprod_proc_id="child", coprod_flow_id="co", coprod_flow_name="Other output",
+                parent_src={"@id": "parent", "exchanges": []}, coprod_flow_type="PRODUCT_FLOW",
+            )
+        finally:
+            self.assertEqual(json.dumps(parent, sort_keys=True), before)
+        return {e["@dataSetInternalID"]: e for e in child["processDataSet"]["exchanges"]["exchange"]}
+
+    @staticmethod
+    def row(target, value):
+        return {"@internalReferenceToCoProduct": target, "@allocatedFraction": value}
+
+    def test_tiny_positive_share_is_never_a_cutoff(self):
+        entries = [self.row("1", "99.999"), self.row("2", "0.001")]
+        scaled = self.split(entries, "-2e-18", additional={"minimumAmount": "-3e-18", "maximumAmount": "1e18"})
+        self.assertEqual(set(scaled), {"2", "3"})
+        self.assertEqual(float(scaled["3"]["resultingAmount"]), -2e-23)
+        self.assertEqual(float(scaled["3"]["minimumAmount"]), -3e-23)
+        self.assertEqual(float(scaled["3"]["maximumAmount"]), 1e13)
+        self.assertNotIn("allocations", scaled["3"])
+
+    def test_precision_and_different_mean_and_result(self):
+        from decimal import Decimal
+        entries = [self.row("1", "50"), self.row("2", "50")]
+        scaled = self.split(entries, "2.123456789012345", additional={"resultingAmount": "0"})
+        self.assertEqual(Decimal(scaled["3"]["meanAmount"]), Decimal("1.0617283945061725"))
+        self.assertEqual(Decimal(scaled["3"]["resultingAmount"]), 0)
+
+    def test_undeclared_and_explicit_zero_do_not_invent_a_share(self):
+        for entries in [None, {}, self.row("1", "100"), {"@allocatedFraction": "100%"},
+                        [self.row("1", "100"), self.row("2", "0")]]:
+            with self.subTest(entries=entries):
+                self.assertEqual(set(self.split(entries)), {"2"})
+
+    def test_invalid_target_or_share_aborts_the_whole_split(self):
+        for entries in [
+            [], "wrong", [None], {"@internalReferenceToCoProduct": "2"},
+            self.row("2", "bad"), self.row("2", "NaN"), self.row("2", True),
+            self.row("2", "1_0"), self.row("2", "100%"), self.row("2", "101"),
+            [self.row("1", "99.99999999999999"), self.row("2", "1e-14")],
+            [self.row("1", "100"), self.row("2", "0.0001")],
+            self.row("2", "1e-9999"), self.row("2", "99"), self.row("missing", "100"),
+            [self.row("2", "50"), self.row("2", "50")], {"@allocatedFraction": 70},
+            [self.row("1", "-1"), self.row("2", "101")],
+        ]:
+            with self.subTest(entries=entries), self.assertRaises(ValueError):
+                self.split(entries)
+
+    def test_invalid_amount_or_unrepresentable_product_is_not_silently_retained(self):
+        for value in ["broken", "1e999", "NaN", "Inf", None, False, "5e-324"]:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.split([self.row("1", 90), self.row("2", 10)], value)
+        with self.assertRaises(ValueError):
+            self.split(self.row("2", 100), additional={"maximumAmount": "bad"})
+
+    def test_long_decimal_rounds_only_once_at_real_precision(self):
+        value = "0.1234567890123456789012345678901234567851"
+        child = self.split(self.row("2", "100"), value)
+        self.assertEqual(child["3"]["resultingAmount"], "0.12345678901234567890123456789012345679")
+
+    def test_invalid_pivot_does_not_fall_back_to_mean(self):
+        for value in ["NaN", "inf", "1e-999", True, None]:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.split(self.row("2", 100), reference=value)
+
+
 class C07CoproductQRefDirectionTests(unittest.TestCase):
     """C-07: Co-product QRef selection must strictly enforce flow-type provider direction & prefer allocation targets."""
 
