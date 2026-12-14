@@ -29,7 +29,7 @@ Both P3 rounds compare EF climate scores per process quantitative reference. Eac
 - `zh_p2_translate_full_context.py`: Resumable SQLite-checkpointed, family-clustered full-context non-literal Chinese translation engine across sources, standalone/private flows, process auxiliary metadata, paired process+flow bundles, and non-template exchange comment prose.
 - `zh_p3_assemble_and_verify.py`: Full-graph assembler & 5-gate 100% verifier (non-`zh` byte-exact immutability, dual TIDAS schema via `tidas-toolkit` + `tidas-spec`, Workbench `content_hygiene.py`, global reference bilingual sync, and prewrite policy).
 - `zh_p3b_semantic_qa_audit.py`: Independent cross-model 100-record stratified semantic QA auditor.
-- `zh_p4_execute_zh_waves.py`: Governed Plan Revision `v3.6` SQL-lane wave executor (Console decision manifest validation, live `BEGIN ... ROLLBACK` rehearsal, full pre-image backups, 25-row pilot + readback, and `<= 25`/shard atomic execution with optimistic MD5 locking, trigger sync, and `private.command_audit_log`).
+- `zh_prepare_decisions.py` prepares unsigned review input from an assembly-bound P3 report. It opens no database connection.
 - `zh_p5_live_verify_and_report.py`: Read-only live 8-gate post-commit verifier, 120-row stratified bit-exact readback prover, and Markdown + Excel QA report generator.
 
 ### Flow identity during localization
@@ -76,3 +76,29 @@ export TIDAS_TOOLS_SCHEMA_DIR="$LCA_WORKSPACE_ROOT/tidas-toolkit/assets/tidas/sc
 ```
 
 Load database connection variables from `$LCA_DATA_CONSOLE_ROOT/.env.main.local` in the shell before invoking read-only extraction scripts (`set -a; . "$LCA_DATA_CONSOLE_ROOT/.env.main.local"; set +a`). Never echo or commit credential values.
+
+## Offline decision handoff
+
+Use `zh_prepare_decisions.py --workspace <zh_localization> --manifest <new-path>`
+to generate a private pending CSV. Add `--check` to compare the reviewed file's
+non-verdict columns with the exact source and proposed payloads. This requires
+a P3 report with the digest of all five uncompressed assemblies. Regenerate an
+unbound report through offline assembly before preparing a new handoff.
+
+The Round-2 simulation writes separate pending Process and orphan Flow lists
+under `review/<digest>/`. Each entry includes its actual version. An orphan
+candidate still requires an independent deletion decision and a fresh
+all-owner reference check. The Round-1 offline pilot compares the proposed
+entities and actions to the extracted SQL intents without authorizing them.
+Use a separate working directory for a new review. Generated manifests cannot
+replace previous decisions.
+
+The [BAFU runbook](../../docs/bafu-fusion-runbook.md) assigns future mutations
+to authorized Console or official CLI/RLS workflows. Console must reconcile
+the exact reviewed manifest with the SQL pack before execution. None of the
+offline checks signs a decision, infers consent or grants write authority.
+
+The former [Round-1](p5_execute_bafu_waves.frozen-source.md),
+[Round-2](p5b_execute_round2_fusion.frozen-source.md) and
+[localization](zh_p4_execute_zh_waves.frozen-source.md) executors are historical
+records. Their recorded verdicts and documented deviations do not authorize reuse.

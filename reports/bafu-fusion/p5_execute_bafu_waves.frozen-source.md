@@ -1,3 +1,12 @@
+# Archived source for `p5_execute_bafu_waves.py`
+
+Historical evidence only. The [BAFU runbook](../../docs/bafu-fusion-runbook.md) §5 D-B1 records the original deviation and the approved ownership of future operations. This record carries no execution authority.
+
+Source commit `a761314bb14bb812e2144f2c5cbd028de9927949`
+
+SHA-256 `57483a252196a726276241d661b074bc065750926d15552dad010771321382d3`
+
+````python
 #!/usr/bin/env python3
 """P5 Governed Full-Wave Executor for BAFU Owner-Draft Cleaning (Plan Revision v3.6).
 
@@ -1262,3 +1271,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+````

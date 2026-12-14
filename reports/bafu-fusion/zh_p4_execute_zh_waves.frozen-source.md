@@ -1,3 +1,12 @@
+# Archived source for `zh_p4_execute_zh_waves.py`
+
+Historical evidence only. The [BAFU runbook](../../docs/bafu-fusion-runbook.md) §5 D-B1 records the original deviation and the approved ownership of future operations. This record carries no execution authority.
+
+Source commit `a761314bb14bb812e2144f2c5cbd028de9927949`
+
+SHA-256 `345aec972e74440dea1ff350f9083dd986110fd21fb521c3f5839d0c04c5728f`
+
+````python
 #!/usr/bin/env python3
 """Phase 4: Governed Live SQL-Lane Wave Executor for BAFU #4 Chinese Localization (Plan Revision v3.6).
 
@@ -620,3 +629,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+````

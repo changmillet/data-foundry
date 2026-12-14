@@ -34,6 +34,9 @@ reports/**
 !reports/**/*.py
 !reports/**/README.md
 !reports/uslci-fusion/b5_edge_apply_processes.frozen-source.md
+!reports/bafu-fusion/p5_execute_bafu_waves.frozen-source.md
+!reports/bafu-fusion/p5b_execute_round2_fusion.frozen-source.md
+!reports/bafu-fusion/zh_p4_execute_zh_waves.frozen-source.md
 !reports/run.sh
 !reports/_fusion_lib/pyproject.toml
 !reports/_fusion_lib/uv.lock

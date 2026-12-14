@@ -1,3 +1,12 @@
+# Archived source for `p5b_execute_round2_fusion.py`
+
+Historical evidence only. The [BAFU runbook](../../docs/bafu-fusion-runbook.md) §5 D-B1 records the original deviation and the approved ownership of future operations. This record carries no execution authority.
+
+Source commit `a761314bb14bb812e2144f2c5cbd028de9927949`
+
+SHA-256 `f6b4c3eea190f34dad4eb435a54ff58d4de1efe267a19e8bf8e2f841885731c8`
+
+````python
 #!/usr/bin/env python3
 """P5B Governed Live Wave Executor for BAFU Round-2 Precision Fusion (Plan Revision v3.6).
 
@@ -575,3 +584,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+````
