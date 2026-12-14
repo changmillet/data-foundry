@@ -18,6 +18,23 @@ available. It rejects duplicate workbook rows, repeated process IDs and ambiguou
 assignments. An identity match preserves the workbook value and unit. Unit
 conversion, process-change status and numerical acceptance require separate checks.
 
+## Exchange quantities across the two rounds
+
+P3 checks P1 exchange IDs against the original source ordinals. It derives the
+target amount from the source digits and the final unit, including the retained
+private length flows whose T7 property changes from km to m. Comparison uses
+relative tolerances (1e-12 for elementary mappings and 1e-9 for product
+conversions) without an absolute floor. Preserve the original spelling when no
+conversion is needed. A conflicting result, variable or bound needs separate
+evidence before replacing a quantity.
+
+P3b uses the original unit for source identity and the current amount unit for
+remaining conversions. For example, a retained 0.2 km amount already converted
+to 200 m stays at 200 m when linked to a provider in metres. One tonne-kilometre
+corresponds to 1,000 kg·km. Use the new ledgers to review existing rows
+individually. Older review packages and frozen production data do not change
+when the offline scenario is rebuilt.
+
 ## Solver checks
 
 Both P3 rounds compare EF climate scores per process quantitative reference. Each score includes the process reference amount. Use [context-bound Worker evidence](../_fusion_lib/README.md#solver-evidence) from the same full graph and factor inputs. The optional `--fail-on-qa-redlines` switch rejects skipped parity and failed gates. A completed diagnostic run alone conveys no release approval.
