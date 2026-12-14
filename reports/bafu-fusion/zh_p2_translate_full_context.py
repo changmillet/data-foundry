@@ -44,6 +44,7 @@ for _path in (str(SCRIPT_DIR), str(REPORTS_DIR)):
         sys.path.insert(0, _path)
 
 import _db  # noqa: E402
+import zh_flow_evidence as evidence  # noqa: E402
 from _fusion_lib.env import build_llm_subprocess_env  # noqa: E402
 import zh_p2_glossary_and_rules as gr  # noqa: E402
 
@@ -147,6 +148,7 @@ CREATE TABLE IF NOT EXISTS proc_core_zh (
     functional_unit_zh TEXT NOT NULL,
     engine TEXT NOT NULL,
     updated_at TEXT NOT NULL,
+    ref_flow_version TEXT,
     PRIMARY KEY (proc_id, version)
 );
 
@@ -361,15 +363,6 @@ def load_all_snapshots(zh_dir: Path) -> dict[str, Any]:
     }
 
 
-def extract_process_ref_flow_id(pr: dict[str, Any]) -> str:
-    body = pr["json_ordered"]["processDataSet"]
-    ref_iid = str((body["processInformation"].get("quantitativeReference") or {}).get("referenceToReferenceFlow") or "").strip()
-    for ex in as_list((body.get("exchanges") or {}).get("exchange")):
-        if isinstance(ex, dict) and str(ex.get("@dataSetInternalID") or "").strip() == ref_iid:
-            return str((ex.get("referenceToFlowDataSet") or {}).get("@refObjectId") or "").strip()
-    return ""
-
-
 def get_proc_brief(pr: dict[str, Any]) -> dict[str, str]:
     body = pr["json_ordered"]["processDataSet"]
     pi = body["processInformation"]
@@ -404,16 +397,15 @@ def run_stage1_support(zh_dir: Path, conn: sqlite3.Connection, *, workers: int, 
 
     # Map source_id -> sample process titles for rich context
     src_to_procs: dict[str, list[str]] = defaultdict(list)
-    flow_to_procs: dict[str, list[str]] = defaultdict(list)
-    paired_flow_ids: set[str] = set()
+    flow_to_procs: dict[evidence.Key, list[str]] = defaultdict(list)
+    paired_flows: set[evidence.Key] = set()
+    all_flows = evidence.index_flows(flows + ref_st100_flows)
 
     for pr in procs:
         body = pr["json_ordered"]["processDataSet"]
         nm = body["processInformation"]["dataSetInformation"]["name"]
         p_label = f"{lang_src(nm.get('baseName'))[1]} | {lang_src(nm.get('treatmentStandardsRoutes'))[1]}"
-        rfid = extract_process_ref_flow_id(pr)
-        if rfid:
-            paired_flow_ids.add(rfid)
+        paired_flows.add(evidence.reference_flow(pr))
         mv = (body.get("modellingAndValidation") or {}).get("dataSourcesTreatmentAndRepresentativeness") or {}
         for ref in as_list(mv.get("referenceToDataSource")):
             if isinstance(ref, dict):
@@ -422,9 +414,11 @@ def run_stage1_support(zh_dir: Path, conn: sqlite3.Connection, *, workers: int, 
                     src_to_procs[sid].append(p_label)
         for ex in as_list((body.get("exchanges") or {}).get("exchange")):
             if isinstance(ex, dict):
-                fid = str((ex.get("referenceToFlowDataSet") or {}).get("@refObjectId") or "").strip()
-                if fid and len(flow_to_procs[fid]) < 4 and p_label not in flow_to_procs[fid]:
-                    flow_to_procs[fid].append(p_label)
+                key = evidence.flow_key(ex["referenceToFlowDataSet"])
+                if key not in all_flows:
+                    raise KeyError(f"Missing flow evidence for exchange {key}")
+                if len(flow_to_procs[key]) < 4 and p_label not in flow_to_procs[key]:
+                    flow_to_procs[key].append(p_label)
 
     # ---------- 1A: Sources (185) ----------
     done_sources = {
@@ -529,7 +523,8 @@ def run_stage1_support(zh_dir: Path, conn: sqlite3.Connection, *, workers: int, 
 
     # ---------- 1B: Standalone BAFU Flows (160) + Referenced st=100 Flows Lacking zh (96) ----------
     done_sf = {
-        (r[0], r[1]) for r in conn.execute("SELECT id, version FROM standalone_flows_zh").fetchall()
+        (uid, version): src
+        for uid, version, src in conn.execute("SELECT id, version, base_name_src FROM standalone_flows_zh")
     }
     pending_sf: list[dict[str, Any]] = []
 
@@ -562,15 +557,18 @@ def run_stage1_support(zh_dir: Path, conn: sqlite3.Connection, *, workers: int, 
             "formula": str(dsi.get("sumFormula") or ""),
             "category": " > ".join(x for x in cats if x),
             "flow_properties": fps[:2],
-            "used_in_processes": flow_to_procs.get(fr["id"], [])[:4],
+            "used_in_processes": flow_to_procs.get((fr["id"], fr["version"]), [])[:4],
         }
 
     for fr in flows:
-        if fr["id"] not in paired_flow_ids and (fr["id"], fr["version"]) not in done_sf:
-            pending_sf.append(flow_item_dict(fr, "bafu_unpaired"))
+        key = (fr["id"], fr["version"])
+        if key not in paired_flows:
+            item = flow_item_dict(fr, "bafu_unpaired")
+            if done_sf.get(key) != item["baseName"]:
+                pending_sf.append(item)
     for fr in ref_st100_flows:
         nm = fr["json_ordered"]["flowDataSet"]["flowInformation"]["dataSetInformation"]["name"]
-        if "zh" not in lang_map(nm.get("baseName")) and (fr["id"], fr["version"]) not in done_sf:
+        if not lang_map(nm.get("baseName")).get("zh") and done_sf.get((fr["id"], fr["version"])) != lang_src(nm.get("baseName"))[1]:
             pending_sf.append(flow_item_dict(fr, "st100_ref_missing_zh"))
 
     sf_batches = [pending_sf[i : i + 25] for i in range(0, len(pending_sf), 25)]
@@ -592,13 +590,12 @@ def run_stage1_support(zh_dir: Path, conn: sqlite3.Connection, *, workers: int, 
                 + json.dumps(chunk, ensure_ascii=False)
             )
             obj, eng = call_llm_json(prompt, engine=engine, timeout_s=180)
-            by_key = {(str(it.get("id")), str(it.get("version") or "")): it for it in obj.get("items", []) if isinstance(it, dict)}
-            by_id = {str(it.get("id")): it for it in obj.get("items", []) if isinstance(it, dict)}
+            by_key = evidence.unique_replies(obj.get("items", []))
             retry_items = []
             bad_reasons = []
             rows_to_save = []
             for rec in chunk:
-                it = by_key.get((rec["id"], rec["version"])) or by_id.get(rec["id"])
+                it = by_key.get((rec["id"], rec["version"]))
                 if not it:
                     retry_items.append(rec)
                     bad_reasons.append(f"{rec['id']}: missing")
@@ -631,7 +628,9 @@ def run_stage1_support(zh_dir: Path, conn: sqlite3.Connection, *, workers: int, 
         process_chunk(batch)
         return saved
 
-    run_batches_parallel(label="1B_standalone_flows", batches=sf_batches, worker_fn=worker_sf, workers=min(workers, 8))
+    result = run_batches_parallel(label="1B_standalone_flows", batches=sf_batches, worker_fn=worker_sf, workers=min(workers, 8))
+    if result["failed"]:
+        raise RuntimeError("1B_standalone_flows: unresolved translation batches")
 
     # ---------- 1C: Process Auxiliary Contextual Fields ----------
     # Seed deterministic annualSupply sentinel first
@@ -811,11 +810,13 @@ def run_stage2_processes(
     data = load_all_snapshots(zh_dir)
     procs = data["processes"]
     flows = data["flows"]
-    flow_by_id = {r["id"]: r for r in flows}
+    flow_by_key = evidence.index_flows(flows)
 
-    done_procs = {
-        (r[0], r[1]) for r in conn.execute("SELECT proc_id, version FROM proc_core_zh").fetchall()
-    }
+    # Existing checkpoints have no paired flow version. Leave them unbound
+    # unless the predecessor process supplies its exact reference.
+    if "ref_flow_version" not in {r[1] for r in conn.execute("PRAGMA table_info(proc_core_zh)")}:
+        conn.execute("ALTER TABLE proc_core_zh ADD COLUMN ref_flow_version TEXT")
+    done_procs = evidence.paired_revisions(conn, zh_dir / "assembled/processes_zh.jsonl.gz")
     done_narrs = {
         (r[0], r[1]) for r in conn.execute("SELECT field_key, src_sha1 FROM proc_narratives_zh").fetchall()
     }
@@ -828,14 +829,16 @@ def run_stage2_processes(
         dsi = pi["dataSetInformation"]
         nm = dsi["name"]
         qref = pi["quantitativeReference"]
-        rfid = extract_process_ref_flow_id(pr)
-        fr = flow_by_id.get(rfid)
-        fbn = lang_src(fr["json_ordered"]["flowDataSet"]["flowInformation"]["dataSetInformation"]["name"].get("baseName"))[1] if fr else ""
+        flow_key = evidence.reference_flow(pr)
+        proc_key = (pr["id"], pr["version"])
+        if proc_key in done_procs and done_procs[proc_key] != flow_key:
+            raise ValueError(f"Changed reference flow for cached process {proc_key}")
+        fr = flow_by_key[flow_key]
+        fbn = lang_src(fr["json_ordered"]["flowDataSet"]["flowInformation"]["dataSetInformation"]["name"].get("baseName"))[1]
         ref_fp = ""
-        if fr:
-            fps = as_list((fr["json_ordered"]["flowDataSet"].get("flowProperties") or {}).get("flowProperty"))
-            if fps and isinstance(fps[0], dict):
-                ref_fp = lang_src((fps[0].get("referenceToFlowPropertyDataSet") or {}).get("common:shortDescription"))[1]
+        fps = as_list((fr["json_ordered"]["flowDataSet"].get("flowProperties") or {}).get("flowProperty"))
+        if fps and isinstance(fps[0], dict):
+            ref_fp = lang_src((fps[0].get("referenceToFlowPropertyDataSet") or {}).get("common:shortDescription"))[1]
 
         ref_iid = str(qref.get("referenceToReferenceFlow") or "").strip()
         top_exs = []
@@ -865,7 +868,8 @@ def run_stage2_processes(
             {
                 "proc_id": pr["id"],
                 "version": pr["version"],
-                "ref_flow_id": rfid,
+                "ref_flow_id": flow_key[0],
+                "ref_flow_version": flow_key[1],
                 "isic": " > ".join(x for x in cls if x),
                 "loc": loc,
                 "loc_zh": loc_zh,
@@ -977,7 +981,7 @@ def run_stage2_processes(
         if e["own_co"]:
             to_tr["cutOff"] = e["co"]
 
-        return {"id": e["proc_id"], "context": ctx, "translate": to_tr}
+        return {"id": e["proc_id"], "version": e["version"], "context": ctx, "translate": to_tr}
 
     def worker_proc_batch(_bidx: int, batch: list[dict[str, Any]]) -> int:
         saved = 0
@@ -997,29 +1001,21 @@ def run_stage2_processes(
                 "- `p_baseName`、`p_tsr`、`p_mlt`、`f_baseName`、`functionalUnit` 均不超过 500 字符；\n"
                 "- 完整翻译 `generalComment`、`techDesc`、`cutOff`（不要截断或省略细节，保留 CAS 号/化学式/数值/单位/参考文献与原始编号）；\n"
                 "- 只翻译 `translate` 中出现的键，返回纯 JSON：\n"
-                '  {"items": [{"id": "<proc_id>", "translated": {"<exact_key>": "<zh>", ...}}]}\n'
+                '  {"items": [{"id": "<proc_id>", "version": "<version>", "translated": {"<exact_key>": "<zh>", ...}}]}\n'
                 + (f"\n上次校验未通过反馈（请务必修正）：{feedback}\n" if feedback else "")
                 + "\n输入记录：\n"
                 + json.dumps(payload, ensure_ascii=False)
             )
             obj, eng = call_llm_json(prompt, engine=engine, timeout_s=260)
-            raw_items = obj.get("items", [])
-            by_id: dict[str, dict[str, Any]] = {}
-            for it in raw_items:
-                if not isinstance(it, dict):
-                    continue
-                pid = str(it.get("id") or "")
-                tr = it.get("translated") if isinstance(it.get("translated"), dict) else it
-                if pid:
-                    by_id[pid] = tr
-
+            by_key = evidence.unique_replies(obj.get("items", []))
             retry_items: list[dict[str, Any]] = []
             bad_reasons: list[str] = []
             core_rows = []
             narr_rows = []
 
             for e in chunk:
-                tr = by_id.get(e["proc_id"])
+                item = by_key.get((e["proc_id"], e["version"]), {})
+                tr = item.get("translated") if isinstance(item.get("translated"), dict) else item
                 if not tr:
                     retry_items.append(e)
                     bad_reasons.append(f"{e['proc_id'][:8]}: missing")
@@ -1077,6 +1073,7 @@ def run_stage2_processes(
                             fu,
                             eng,
                             ts,
+                            e["ref_flow_version"],
                         )
                     )
                 if e["own_gc"]:
@@ -1090,7 +1087,7 @@ def run_stage2_processes(
                 with DB_LOCK:
                     if core_rows:
                         conn.executemany(
-                            "INSERT OR REPLACE INTO proc_core_zh VALUES (?,?,?,?,?,?,?,?,?,?)",
+                            "INSERT OR REPLACE INTO proc_core_zh VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                             core_rows,
                         )
                     if narr_rows:
@@ -1116,9 +1113,11 @@ def run_stage2_processes(
                         engine=alt_eng,
                         timeout_s=240,
                     )
-                    it2 = next((x for x in obj2.get("items", []) if isinstance(x, dict) and str(x.get("id")) == chunk[0]["proc_id"]), None)
-                    tr2 = (it2.get("translated") if isinstance(it2, dict) and isinstance(it2.get("translated"), dict) else it2) or {}
                     e0 = chunk[0]
+                    it2 = evidence.unique_replies(obj2.get("items", [])).get((e0["proc_id"], e0["version"]))
+                    if not it2:
+                        raise RuntimeError("Missing exact process translation in single-item retry")
+                    tr2 = it2.get("translated") if isinstance(it2.get("translated"), dict) else it2
                     ts = now_iso()
                     # Validate fallback output strictly
                     c_rows = []
@@ -1133,7 +1132,7 @@ def run_stage2_processes(
                             errs_f = gr.validate_zh_text(val, field_kind=fk, max_len=500)
                             if errs_f:
                                 raise RuntimeError(f"Single-item fallback failed {e0['proc_id']} {fk}: {errs_f} val={val!r}")
-                        c_rows.append((e0["proc_id"], e0["version"], e0["ref_flow_id"], p_bn, p_tsr, p_mlt, f_bn, fu, eng2, ts))
+                        c_rows.append((e0["proc_id"], e0["version"], e0["ref_flow_id"], p_bn, p_tsr, p_mlt, f_bn, fu, eng2, ts, e0["ref_flow_version"]))
                     for own_flag, fk_n, src_k, sha_k in (
                         ("own_gc", "generalComment", "gc", "gc_sha"),
                         ("own_td", "techDesc", "td", "td_sha"),
@@ -1147,7 +1146,7 @@ def run_stage2_processes(
                             n_rows.append((fk_n, e0[sha_k], e0["proc_id"], e0[src_k], val_n, eng2, ts))
                     with DB_LOCK:
                         if c_rows:
-                            conn.executemany("INSERT OR REPLACE INTO proc_core_zh VALUES (?,?,?,?,?,?,?,?,?,?)", c_rows)
+                            conn.executemany("INSERT OR REPLACE INTO proc_core_zh VALUES (?,?,?,?,?,?,?,?,?,?,?)", c_rows)
                         if n_rows:
                             conn.executemany("INSERT OR REPLACE INTO proc_narratives_zh VALUES (?,?,?,?,?,?,?)", n_rows)
                         conn.commit()
@@ -1156,7 +1155,9 @@ def run_stage2_processes(
         process_chunk(batch)
         return saved
 
-    run_batches_parallel(label="stage2_processes", batches=batches, worker_fn=worker_proc_batch, workers=workers)
+    result = run_batches_parallel(label="stage2_processes", batches=batches, worker_fn=worker_proc_batch, workers=workers)
+    if result["failed"]:
+        raise RuntimeError("stage2_processes: unresolved translation batches")
 
 
 # ============================================================================
@@ -1169,15 +1170,17 @@ def run_stage3_exchanges(zh_dir: Path, conn: sqlite3.Connection, *, workers: int
 
     done_prose = {r[0] for r in conn.execute("SELECT src_sha1 FROM exchange_prose_zh").fetchall()}
     proc_zh_names = {
-        r[0]: f"{r[1]}（{r[2]}）"
-        for r in conn.execute("SELECT proc_id, p_base_name_zh, p_tsr_zh FROM proc_core_zh").fetchall()
+        (pid, version): f"{name}（{tsr}）"
+        for pid, version, name, tsr in conn.execute(
+            "SELECT proc_id, version, p_base_name_zh, p_tsr_zh FROM proc_core_zh"
+        )
     }
 
     # Collect unique stripped prose + representative process & exchange flow context
     prose_map: dict[str, dict[str, Any]] = {}
     for pr in procs:
         body = pr["json_ordered"]["processDataSet"]
-        p_nm = proc_zh_names.get(pr["id"]) or lang_src(body["processInformation"]["dataSetInformation"]["name"].get("baseName"))[1]
+        p_nm = proc_zh_names.get((pr["id"], pr["version"])) or lang_src(body["processInformation"]["dataSetInformation"]["name"].get("baseName"))[1]
         for ex in as_list((body.get("exchanges") or {}).get("exchange")):
             if not isinstance(ex, dict):
                 continue

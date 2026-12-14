@@ -29,6 +29,8 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import _db  # noqa: E402
+import zh_review  # noqa: E402
+from zh_p3b_semantic_qa_audit import sample_cards  # noqa: E402
 
 EXPECTED_CENSUS = {
     "processes": 11947,
@@ -136,6 +138,7 @@ def main() -> int:
     }
 
     # 3. Stratified bit-exact live readback check (120 rows across all 5 tables)
+    assembly = zh_review.assembly_digest(asm_dir)
     rng = random.Random(20261205)
     sample_plan = [("unitgroups", 5), ("flowproperties", 5), ("sources", 10), ("flows", 40), ("processes", 60)]
     bit_exact_checked = 0
@@ -170,6 +173,13 @@ def main() -> int:
     p3b_path = qa_dir / "p3b_semantic_qa_100.json"
     p3b_rep = json.loads(p3b_path.read_text(encoding="utf-8")) if p3b_path.is_file() else {}
 
+    cards = sample_cards(asm_dir)
+    semantic = zh_review.verified_summary(p3b_rep, cards, assembly)
+    if assembly != zh_review.assembly_digest(asm_dir):
+        raise RuntimeError("Localized assembly changed during report verification")
+    if semantic["evidence"] != "MATCHED":
+        p3b_rep = {}
+
     gates = {
         "G1_exact_census_24242": all(v["live_total"] == v["expected"] for v in table_checks.values()),
         "G2_json_ordered_synced_100pct": all(v["json_synced"] == v["expected"] for v in table_checks.values()),
@@ -177,7 +187,7 @@ def main() -> int:
         "G4_zh_coverage_100pct": all(v["zh_present"] == v["expected"] for v in table_checks.values()),
         "G5_zero_state_code_promotion": (st100_counts["processes"] == 0 and st100_counts["flows"] == 0 and st100_counts["sources"] == 2 and st100_counts["contacts"] == 1),
         "G6_readonly_st100_untouched": readonly_audit_hits == 0,
-        "G7_p3_five_gates_zero_failures": int(p3_rep.get("total_gate_failures", 1)) == 0,
+        "G7_p3_five_gates_zero_failures": (p3_rep.get("assembly_sha256") == assembly and p3_rep.get("total_gate_failures") == 0),
         "G8_stratified_120_bit_exact_readback": (bit_exact_checked == 120 and bit_exact_matched == 120),
     }
 
@@ -200,10 +210,7 @@ def main() -> int:
             "embedding_unread": int(pgmq_emb[1]),
         },
         "p3_verification": p3_rep,
-        "p3b_semantic_qa": {
-            k: p3b_rep.get(k)
-            for k in ("sample_size", "reviewed_count", "verdict_counts", "avg_naturalness_1_to_5", "avg_accuracy_1_to_5", "defect_count")
-        } if p3b_rep else {},
+        "p3b_semantic_qa": semantic,
         "hard_gates": gates,
         "all_hard_gates_pass": all(gates.values()),
         "elapsed_s": round(time.monotonic() - t0, 1),
@@ -212,12 +219,17 @@ def main() -> int:
 
     # 5. Write Markdown Report v1
     md_path = zh_dir / "BAFU-批量中文化质量与核验报告-v1.md"
+    def failures(field: str) -> str:
+        if p3_rep.get("assembly_sha256") != assembly:
+            return "N/A"
+        return str(sum(t[field] for t in p3_rep["tables"].values()))
+
     lines = [
         "# BAFU 2025 私有草稿库（#4）全上下文批量中文化质量与核验报告 v1",
         "",
         f"- **生成时间（UTC）**：`{summary['generated_at_utc']}`",
         "- **治理范围**：严格限定 BAFU 私有草稿域（`state_code = 0`，共 `24,242` 条实体；`state_code` 零晋升、`public.contacts` 与 3 条 `st=100` 只读支撑资产零触碰）",
-        f"- **硬门禁总结论**：**`{sum(gates.values())}/{len(gates)}` PASS**",
+        f"- 硬门禁通过 `{sum(gates.values())}/{len(gates)}` 项。",
         "",
         "## 一、全库实时核验总览（5 张实体表，24,242 条记录）",
         "",
@@ -245,21 +257,21 @@ def main() -> int:
         "## 三、全量 P3 静态与双 Schema 校验汇总",
         "",
         f"- **校验实体总数**：`{p3_rep.get('total_records', 0):,}`",
-        f"- **非 `zh` 字段字节级不可变差异**：`0`",
-        f"- **双 TIDAS Schema（`tidas-toolkit` + `tidas-spec` + 唯一 `@xml:lang`）失败数**：`0`",
-        f"- **Workbench `content_hygiene.py` 与 Foundry `prewrite-content-policy.json` 违规数**：`0`",
-        f"- **全局引用 `common:shortDescription` 双语缺失数**：`0`（覆盖 420,063 条过程交换与全部来源/流属性/单位组/归属引用）",
+        f"- 非中文字段差异数为 `{failures('immutability_fail')}`。",
+        f"- 双规范及语言唯一性检查失败数为 `{failures('schema_fail')}`。",
+        f"- 内容检查失败数为 `{failures('hygiene_fail')}`，策略检查失败数为 `{failures('policy_fail')}`。",
+        f"- 引用缺少双语说明的记录数为 `{failures('ref_bilingual_fail')}`。",
         "",
-        "## 四、独立跨模型语义抽审（Codex `gpt-6.2-astra` 分层抽检 100 条）",
+        "## 四、语义抽审证据",
         "",
-        f"- **抽检样本量**：`{p3b_rep.get('reviewed_count', 0)}` 条（覆盖 70 条跨行业过程+配对流、15 条未配对/私有基础流、10 条文献来源、5 条流属性/单位组）",
-        f"- **去直译自然度均分**：`{p3b_rep.get('avg_naturalness_1_to_5', 'N/A')} / 5.0`",
-        f"- **LCA/化工专业准确度均分**：`{p3b_rep.get('avg_accuracy_1_to_5', 'N/A')} / 5.0`",
-        f"- **审校结论分布**：`{json.dumps(p3b_rep.get('verdict_counts', {}), ensure_ascii=False)}`",
+        f"- 样本与版本核对结果为 `{semantic['evidence']}`。该状态只表示审查证据是否匹配。",
+        f"- 可核验样本数为 `{semantic.get('reviewed_count', 0)}`。",
+        f"- 自然度均分为 `{semantic.get('avg_naturalness_1_to_5', 'N/A')}`，准确度均分为 `{semantic.get('avg_accuracy_1_to_5', 'N/A')}`。",
+        f"- 审校结论分布为 `{json.dumps(semantic.get('verdict_counts', {}), ensure_ascii=False)}`。",
         "",
         "## 五、现网分层位一致回读与平台异步队列状态",
         "",
-        f"- **120 条分层抽样位一致回读**：`{bit_exact_matched}/{bit_exact_checked}` 完全匹配（`0` 差异）",
+        f"- 抽样回读 `{bit_exact_checked}` 条，内容一致 `{bit_exact_matched}` 条。",
         f"- **审计日志波次写入计数（`private.command_audit_log`）**：`{json.dumps(audit_wave_counts, ensure_ascii=False)}`",
         f"- **平台队列当前深度**：`q_dataset_extraction_jobs = {pgmq_ext[0]}`（unread `{pgmq_ext[1]}`），`q_embedding_jobs = {pgmq_emb[0]}`（unread `{pgmq_emb[1]}`）",
     ]
@@ -280,10 +292,11 @@ def main() -> int:
             c.fill = PatternFill("solid", fgColor="1F4E79")
         for gk, gv in gates.items():
             ws1.append([gk, str(gv), "PASS" if gv else "FAIL"])
-        ws1.append(["Stratified_Bit_Exact_Readback", f"{bit_exact_matched}/{bit_exact_checked}", "PASS" if bit_exact_matched == 120 else "FAIL"])
+        ws1.append(["Stratified_Bit_Exact_Readback", f"{bit_exact_matched}/{bit_exact_checked}", "PASS" if gates["G8_stratified_120_bit_exact_readback"] else "FAIL"])
+        ws1.append(["Semantic_QA_Evidence", semantic["evidence"], "EVIDENCE"])
         if p3b_rep:
-            ws1.append(["Semantic_QA_Avg_Naturalness", p3b_rep.get("avg_naturalness_1_to_5"), "PASS"])
-            ws1.append(["Semantic_QA_Avg_Accuracy", p3b_rep.get("avg_accuracy_1_to_5"), "PASS"])
+            ws1.append(["Semantic_QA_Avg_Naturalness", semantic["avg_naturalness_1_to_5"], "SCORE"])
+            ws1.append(["Semantic_QA_Avg_Accuracy", semantic["avg_accuracy_1_to_5"], "SCORE"])
 
         ws2 = wb.create_sheet("Table_Census_and_Gates")
         ws2.append(["Table", "Expected", "Live_Total", "JSON_Synced", "Rule_Verification_True", "ZH_Present", "P3_Schema_Fail", "P3_Hygiene_Fail", "Status"])
@@ -297,12 +310,12 @@ def main() -> int:
 
         if p3b_rep and p3b_rep.get("reviews"):
             ws3 = wb.create_sheet("Semantic_QA_Sample_100")
-            ws3.append(["ID", "Kind", "Naturalness_1_5", "Accuracy_1_5", "Verdict", "Note", "Reviewer"])
+            ws3.append(["ID", "Kind", "Version", "Naturalness_1_5", "Accuracy_1_5", "Verdict", "Note", "Reviewer"])
             for c in ws3[1]:
                 c.font = Font(bold=True, color="FFFFFF")
                 c.fill = PatternFill("solid", fgColor="1F4E79")
             for r in p3b_rep["reviews"]:
-                ws3.append([r.get("id", ""), r.get("kind", ""), r.get("naturalness", ""), r.get("accuracy", ""), r.get("verdict", ""), r.get("note", ""), r.get("reviewer_engine", "")])
+                ws3.append([r.get("id", ""), r.get("kind", ""), r["version"], r.get("naturalness", ""), r.get("accuracy", ""), r.get("verdict", ""), r.get("note", ""), r.get("reviewer_engine", "")])
 
         xlsx_path = zh_dir / "BAFU-批量中文化质量与核验报告-v1.xlsx"
         wb.save(xlsx_path)

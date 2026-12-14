@@ -57,6 +57,8 @@ for p in (
         sys.path.insert(0, p)
 
 import _db  # noqa: E402
+import zh_review  # noqa: E402
+import zh_flow_evidence as evidence  # noqa: E402
 import content_hygiene as ch  # noqa: E402
 import validate_tidas_documents as vtd  # noqa: E402
 import zh_p2_glossary_and_rules as gr  # noqa: E402
@@ -180,20 +182,18 @@ def main() -> int:
             for r in conn.execute("SELECT id, version, short_name_zh, desc_zh FROM sources_zh").fetchall()
         }
         standalone_flows_cache = {
-            (r[0], r[1]): r[2]
-            for r in conn.execute("SELECT id, version, base_name_zh FROM standalone_flows_zh").fetchall()
+            (uid, ver): (src, zh)
+            for uid, ver, src, zh in conn.execute(
+                "SELECT id, version, base_name_src, base_name_zh FROM standalone_flows_zh"
+            )
         }
-        standalone_flows_by_id = {
-            r[0]: r[1]
-            for r in conn.execute("SELECT id, base_name_zh FROM standalone_flows_zh").fetchall()
-        }
+        paired_revisions = evidence.paired_revisions(conn, out_dir / "processes_zh.jsonl.gz")
         aux_cache = {
             (r[0], r[1]): r[2]
             for r in conn.execute("SELECT field_key, src_sha1, zh_text FROM aux_fields_zh").fetchall()
         }
         proc_core_cache = {
             (r[0], r[1]): {
-                "ref_flow_id": r[2],
                 "p_baseName": r[3],
                 "p_tsr": r[4],
                 "p_mlt": r[5],
@@ -230,7 +230,8 @@ def main() -> int:
     ug_zh_by_id: dict[str, str] = {}
     fp_zh_by_id: dict[str, str] = {}
     src_zh_by_id: dict[str, str] = {}
-    flow_zh_by_id: dict[str, str] = {}
+    flow_zh: dict[evidence.Key, str] = {}
+    flow_index = evidence.index_flows(raw_flows + ref_st100_flows)
 
     # Seed from st=100 references
     for r in ref_st100_fps:
@@ -246,9 +247,10 @@ def main() -> int:
     for r in ref_st100_flows:
         nm = r["json_ordered"]["flowDataSet"]["flowInformation"]["dataSetInformation"]["name"]
         bn = lang_map(nm.get("baseName"))
-        zh = bn.get("zh") or standalone_flows_cache.get((r["id"], r["version"])) or standalone_flows_by_id.get(r["id"])
+        key = (r["id"], r["version"])
+        zh = bn.get("zh") or evidence.cached_label(standalone_flows_cache, key, lang_src(nm.get("baseName")))
         if zh:
-            flow_zh_by_id[r["id"]] = zh
+            flow_zh[key] = zh
 
     def admin_lookup(_rid: str, _ver: str, en_txt: str) -> str | None:
         return gr.ADMIN_SHORT_DESC_ZH.get(en_txt.strip())
@@ -303,12 +305,8 @@ def main() -> int:
         upsert_ref_short_desc(body["administrativeInformation"]["publicationAndOwnership"]["common:referenceToOwnershipOfDataSet"], admin_lookup)
         asm_srcs.append({**rec, "json_ordered": jo})
 
-    # Map paired ref_flow_id -> f_baseName_zh (canonical first process in deterministic order)
-    paired_flow_zh: dict[str, str] = {}
-    for rec in sorted(raw_procs, key=lambda r: (r["id"], r["version"])):
-        pc = proc_core_cache.get((rec["id"], rec["version"]))
-        if pc and pc["ref_flow_id"] and pc["ref_flow_id"] not in paired_flow_zh:
-            paired_flow_zh[pc["ref_flow_id"]] = pc["f_baseName"]
+    # Keep the existing first-process convention within one exact flow revision.
+    paired_flow_zh = evidence.paired_labels(raw_procs, proc_core_cache, paired_revisions)
 
     # 4. Assemble flows (12,100)
     asm_flows = []
@@ -316,10 +314,9 @@ def main() -> int:
         jo = copy.deepcopy(rec["json_ordered"])
         body = jo["flowDataSet"]
         nm = body["flowInformation"]["dataSetInformation"]["name"]
-        f_zh = (
-            paired_flow_zh.get(rec["id"])
-            or standalone_flows_cache.get((rec["id"], rec["version"]))
-            or standalone_flows_by_id.get(rec["id"])
+        key = (rec["id"], rec["version"])
+        f_zh = paired_flow_zh.get(key) or evidence.cached_label(
+            standalone_flows_cache, key, lang_src(nm.get("baseName"))
         )
         if not f_zh:
             raise KeyError(f"Missing zh baseName for flow {rec['id']}@{rec['version']}")
@@ -332,7 +329,7 @@ def main() -> int:
             nm["mixAndLocationTypes"],
             gr.translate_flow_mlt(lang_src(nm["mixAndLocationTypes"])),
         )
-        flow_zh_by_id[rec["id"]] = f_zh
+        flow_zh[key] = f_zh
 
         for fp_item in as_list((body.get("flowProperties") or {}).get("flowProperty")):
             if isinstance(fp_item, dict):
@@ -472,10 +469,11 @@ def main() -> int:
         for ex in as_list((body.get("exchanges") or {}).get("exchange")):
             if not isinstance(ex, dict):
                 continue
-            upsert_ref_short_desc(
-                ex.get("referenceToFlowDataSet"),
-                lambda rid, ver, en: flow_zh_by_id.get(rid),
-            )
+            ref = ex.get("referenceToFlowDataSet")
+            key = evidence.flow_key(ref)
+            if key not in flow_index or key not in flow_zh:
+                raise KeyError(f"Missing localized flow for exchange {key}")
+            upsert_ref_short_desc(ref, lambda rid, ver, en: flow_zh[(rid, ver)])
             if ex.get("generalComment") is not None:
                 egc_en = lang_src(ex["generalComment"])
                 if egc_en:
@@ -645,6 +643,7 @@ def main() -> int:
         # Save assembled payloads
         save_gz(out_dir / f"{tbl}_zh.jsonl.gz", asm_list)
 
+    summary["assembly_sha256"] = zh_review.assembly_digest(out_dir)
     _db.write_json_atomic(qa_dir / "p3_verification_report.json", summary)
     if failure_records:
         with (qa_dir / "p3_failures.jsonl").open("w", encoding="utf-8") as fh:
