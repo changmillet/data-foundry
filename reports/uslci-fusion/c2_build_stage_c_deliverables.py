@@ -28,6 +28,13 @@ import benchmark_evidence  # noqa: E402
 import _common  # noqa: E402
 
 
+def _ratio_text(summary: dict[str, Any]) -> str:
+    if not summary["n"]:
+        return "无有效比值。"
+    values = "，".join(f"±{t}% 内占 {summary[f'within_{t}pct']}%" for t in (5, 10, 25))
+    return f"有效比值 {summary['n']} 个，零比值 {summary['zeros']} 个，中位数 {summary['median']}，{values}。"
+
+
 def style_sheet(ws: Any, col_widths: dict[int, float] | None = None) -> None:
     header_fill = PatternFill("solid", fgColor="1F4E78")
     header_font = Font(name="Arial", size=10, bold=True, color="FFFFFF")
@@ -57,13 +64,6 @@ def style_sheet(ws: Any, col_widths: dict[int, float] | None = None) -> None:
             idx = col[0].column
             max_len = max((len(str(c.value or "")) for c in col[:200]), default=10)
             ws.column_dimensions[get_column_letter(idx)].width = min(max(max_len + 3, 12), 54)
-
-
-def _ratio_text(summary: dict[str, Any]) -> str:
-    if not summary["n"]:
-        return "无有效比值。"
-    values = "，".join(f"±{t}% 内占 {summary[f'within_{t}pct']}%" for t in (5, 10, 25))
-    return f"有效比值 {summary['n']} 个，零比值 {summary['zeros']} 个，中位数 {summary['median']}，{values}。"
 
 
 def main() -> None:
@@ -333,7 +333,8 @@ def main() -> None:
 
 ### D5. 公共 LCIA 覆盖与 openLCA `09.0 + eLCI` 实算对标（混合口径：公共方法为全库服务事实，对标为 USLCI RLS 可见事实）
 - **公共 LCIA 方法覆盖（全库服务视角事实）**：公共 `st=100` 共 **`{d3['public_lcia_method_count']}`** 个方法（含完整 EF 3.1，**TRACI 2.1 = `{d3['public_traci_method_count']}`**）。USLCI 实时库任意方法命中的去重基本流为 **`{d3['ef_lcia_any_method_hit_unique']:,}`** 条，覆盖 **`{d3['ef_lcia_any_method_hit_exchange_pct']}%`** 基本流交换（`{d3['ef_lcia_any_method_hit_exchanges']:,}` 条）。
-- openLCA 共 {d5['benchmark_rows']} 条对照，{d5['benchmark_matched_processes']} 条可绑定原需求。按方法记录比较状态 `{json.dumps(d5['comparison_counts'])}`。
+- Python 对快照执行离线求解，与本地 openLCA 选择的 {d5['benchmark_matched_processes']} 个匹配过程对标。各指标的有效分母如下。
+- openLCA 共 {d5['benchmark_rows']} 条对照。按方法记录比较状态 `{json.dumps(d5['comparison_counts'])}`。
 - zero 表示明确的零基准，sparse_unlisted 表示稀疏清单未列出该项。below_threshold 表示基准绝对值不超过 10⁻¹²。三类均不计入比值分母。有效分母按各指标分别统计。
   - EF 3.1 气候变化与 IPCC AR6-100 对比，{_ratio_text(ipcc_s)}
   - EF 3.1 气候变化与 TRACI 2.1 全球变暖对比，{_ratio_text(traci_s)}
