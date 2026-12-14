@@ -32,6 +32,7 @@ _REPORTS_DIR = str(Path(__file__).resolve().parent.parent)
 if _REPORTS_DIR not in sys.path:
     sys.path.insert(0, _REPORTS_DIR)
 import _common  # noqa: E402
+from supply_evidence import assess_exchanges  # noqa: E402
 from b4_classification_and_location import CpcManualReviewRequired, product_evidence_cpc  # noqa: E402
 from _fusion_lib import parity, verify as fusion_verify  # noqa: E402
 
@@ -519,7 +520,13 @@ def main() -> None:
     # ============================================================
     # D1: Source Fidelity against merged_source_09_elci
     # ============================================================
-    src_olca_procs = {json.loads(p.read_text())["@id"].lower(): json.loads(p.read_text()) for p in (ws / "merged_source_09_elci/processes").glob("*.json")}
+    src_olca_procs = {}
+    for path in (ws / "merged_source_09_elci/processes").glob("*.json"):
+        source = json.loads(path.read_text(encoding="utf-8"))
+        pid = source["@id"].lower()
+        if pid in src_olca_procs:
+            raise ValueError("duplicate source process identity")
+        src_olca_procs[pid] = source
     live_proc_by_id = {str(r["id"]).lower(): r for r in proc_rows if r.get("state_code") == 0}
     d1_matched = 0
     d1_ex_count_exact = 0
@@ -670,36 +677,7 @@ def main() -> None:
     ef31_gwp = {fid: val for (fid, d), val in ef31_gwp_by_dir.items() if d == "output"}
     uslci_flow_by_id = {str(r["id"]).lower(): r for r in flow_rows if r.get("state_code") == 0}
 
-    ef_pub_ex = 0
-    ef_priv_ex = 0
-    ef_pub_ids: set[str] = set()
-    ef_priv_ids: set[str] = set()
-    ef_lcia_hit_ex = 0
-    ef_lcia_hit_ids: set[str] = set()
-    prod_ex = 0
-    ghg_biogenic_leak_suspects = 0
-
-    for r in proc_rows:
-        if r.get("state_code") != 0:
-            continue
-        exs = as_list(((r["json_ordered"]["processDataSet"].get("exchanges") or {}).get("exchange")))
-        for ex in exs:
-            ref = ex.get("referenceToFlowDataSet") or {}
-            fid = str(ref.get("@refObjectId") or "").lower()
-            if fid in pub_flow_by_id:
-                ef_pub_ex += 1
-                ef_pub_ids.add(fid)
-                if fid in flow_methods:
-                    ef_lcia_hit_ex += 1
-                    ef_lcia_hit_ids.add(fid)
-            elif fid in uslci_flow_by_id:
-                fdoc = uslci_flow_by_id[fid]["json_ordered"]["flowDataSet"]
-                ft = str(((fdoc.get("modellingAndValidation") or {}).get("LCIMethod") or {}).get("typeOfDataSet") or "")
-                if ft == "Elementary flow":
-                    ef_priv_ex += 1
-                    ef_priv_ids.add(fid)
-                else:
-                    prod_ex += 1
+    reuse, demands = assess_exchanges(proc_rows, flow_rows, pub_flows_meta, lcia_rows, src_olca_procs, ws)
 
     # Cross-account st=0 duplicate overlap (full-DB service fact vs USLCI RLS-visible!)
     other_by_name_type: dict[tuple[str, str], set[str]] = defaultdict(set)
@@ -717,7 +695,9 @@ def main() -> None:
     cross_ef_overlap = 0
     cross_pw_overlap = 0
     cross_by_owner = Counter()
-    for fid, fr in uslci_flow_by_id.items():
+    for fr in flow_rows:
+        if fr.get("state_code") != 0:
+            continue
         fds = fr["json_ordered"]["flowDataSet"]
         dsi = fds["flowInformation"]["dataSetInformation"]
         bn = get_en((dsi.get("name") or {}).get("baseName")).lower()
@@ -737,14 +717,7 @@ def main() -> None:
                 cross_by_owner[f"{ow}:{ft}"] += 1
 
     d3 = {
-        "ef_exchanges_public_st100": ef_pub_ex,
-        "ef_exchanges_private_st0": ef_priv_ex,
-        "ef_exchange_public_reuse_pct": round(100.0 * ef_pub_ex / max(ef_pub_ex + ef_priv_ex, 1), 2),
-        "ef_unique_public_st100": len(ef_pub_ids),
-        "ef_unique_private_st0": len(ef_priv_ids),
-        "ef_lcia_any_method_hit_unique": len(ef_lcia_hit_ids),
-        "ef_lcia_any_method_hit_exchanges": ef_lcia_hit_ex,
-        "ef_lcia_any_method_hit_exchange_pct": round(100.0 * ef_lcia_hit_ex / max(ef_pub_ex + ef_priv_ex, 1), 2),
+        **reuse,
         "public_lcia_method_count": len(method_names),
         "public_traci_method_count": sum(1 for n in method_names.values() if "traci" in n.lower()),
         "cross_account_overlap_service_fact": {
@@ -771,58 +744,13 @@ def main() -> None:
     ]
     mat_rep = vmr.evaluate_process_matrix(m_recs, fail_on_raw_self_loop=True, check_solve=True, full_solve=True)
 
-    # Disconnected product/waste inputs (no QRef provider in USLCI upgraded DB)
-    qref_provider_flows: set[tuple[str, str]] = set()
-    for rec in m_recs:
-        pds = rec.doc["processDataSet"]
-        qiid = str(((pds["processInformation"].get("quantitativeReference") or {}).get("referenceToReferenceFlow") or ""))
-        for ex in as_list(((pds.get("exchanges") or {}).get("exchange"))):
-            if str(ex.get("@dataSetInternalID") or "") == qiid:
-                ref = ex.get("referenceToFlowDataSet") or {}
-                qref_provider_flows.add((str(ref.get("@refObjectId") or "").lower(), str(ref.get("@version") or "")))
-                break
-
-    unlinked_by_bucket = Counter()
-    unlinked_flows_detail: dict[str, dict[str, Any]] = {}
-    for rec in m_recs:
-        pds = rec.doc["processDataSet"]
-        qiid = str(((pds["processInformation"].get("quantitativeReference") or {}).get("referenceToReferenceFlow") or ""))
-        for ex in as_list(((pds.get("exchanges") or {}).get("exchange"))):
-            if str(ex.get("@dataSetInternalID") or "") == qiid:
-                continue
-            ref = ex.get("referenceToFlowDataSet") or {}
-            fid = str(ref.get("@refObjectId") or "").lower()
-            fver = str(ref.get("@version") or "")
-            if fid in uslci_flow_by_id:
-                fdoc = uslci_flow_by_id[fid]["json_ordered"]["flowDataSet"]
-                ft = str(((fdoc.get("modellingAndValidation") or {}).get("LCIMethod") or {}).get("typeOfDataSet") or "")
-                direction = str(ex.get("exchangeDirection") or "")
-                is_demand = (ft == "Product flow" and direction == "Input") or (ft == "Waste flow" and direction == "Output")
-                if is_demand and (fid, fver) not in qref_provider_flows:
-                    sd = get_en(ref.get("common:shortDescription"))
-                    if "USEEIO" in sd:
-                        bucket = "USEEIO_bridge_cutoff"
-                    elif "CUTOFF" in sd:
-                        bucket = "eLCI_or_USLCI_CUTOFF"
-                    elif "USFS" in sd or "forestry" in sd.lower():
-                        bucket = "USFS_bridge_cutoff"
-                    elif ft == "Waste flow":
-                        bucket = "unlinked_waste_treatment"
-                    else:
-                        bucket = "other_unlinked_product_input"
-                    unlinked_by_bucket[bucket] += 1
-                    ent = unlinked_flows_detail.setdefault(fid, {"flow_id": fid, "name": sd, "flow_type": ft, "bucket": bucket, "consumer_exchanges": 0})
-                    ent["consumer_exchanges"] += 1
-
     d4 = {
         "matrix_status": mat_rep.get("status"),
         "metrics": mat_rep.get("metrics"),
         "blocker_count": len(mat_rep.get("blockers") or []),
         "advisory_count": len(mat_rep.get("advisories") or []),
         "solve": mat_rep.get("solve"),
-        "disconnected_upstream_exchanges_by_bucket": dict(unlinked_by_bucket),
-        "disconnected_unique_flows_count": len(unlinked_flows_detail),
-        "top_disconnected_flows": sorted(unlinked_flows_detail.values(), key=lambda x: -x["consumer_exchanges"])[:25],
+        **demands,
     }
 
     # ============================================================
