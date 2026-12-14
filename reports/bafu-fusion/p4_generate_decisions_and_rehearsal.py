@@ -70,27 +70,21 @@ WAVE0_REHEARSAL_MODELS: list[tuple[str, str, str]] = [
 
 
 def load_console_env() -> dict[str, str]:
-    env = dict(os.environ)
+    reports_dir = str(Path(__file__).resolve().parents[1])
+    if reports_dir not in sys.path:
+        sys.path.insert(0, reports_dir)
+    from _fusion_lib import env as fusion_env
+
     env_file = CONSOLE_ROOT / ".env.main.local"
     if not env_file.is_file():
         env_file = CONSOLE_ROOT / ".env"
-    if env_file.is_file():
-        for raw in env_file.read_text(encoding="utf-8").splitlines():
-            s = raw.strip()
-            if not s or s.startswith("#") or "=" not in s:
-                continue
-            k, v = s.split("=", 1)
-            k = k.strip()
-            v = v.strip().strip('"').strip("'")
-            if k and (k not in env or not env[k]):
-                env[k] = v
-    return env
+    return fusion_env.load_console_env(CONSOLE_ROOT, env_filename=env_file.name)
 
 
 def connect_readonly(env: dict[str, str]) -> psycopg.Connection[Any]:
-    url = (env.get("SUPABASE_DB_READONLY_URL") or env.get("SUPABASE_DB_URL") or "").strip()
+    url = (env.get("SUPABASE_DB_READONLY_URL") or "").strip()
     if not url:
-        raise RuntimeError("Missing SUPABASE_DB_READONLY_URL / SUPABASE_DB_URL in console env")
+        raise RuntimeError("Missing SUPABASE_DB_READONLY_URL in console env")
     kwargs: dict[str, Any] = {
         "autocommit": True,
         "prepare_threshold": None,
@@ -104,8 +98,19 @@ def connect_readonly(env: dict[str, str]) -> psycopg.Connection[Any]:
             ca_path = (CONSOLE_ROOT / ca_path).resolve()
         kwargs["sslrootcert"] = str(ca_path)
     conn = psycopg.connect(url, **kwargs)
-    with conn.cursor() as cur:
-        cur.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY;")
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY;")
+            cur.execute("SHOW default_transaction_read_only;")
+            default = cur.fetchone()
+            cur.execute("BEGIN TRANSACTION READ ONLY;")
+            cur.execute("SHOW transaction_read_only;")
+            current = cur.fetchone()
+        if not all(row and str(row[0]).strip().lower() == "on" for row in (default, current)):
+            raise RuntimeError("Failed to enforce read-only session and transaction")
+    except Exception:
+        conn.close()
+        raise
     return conn
 
 

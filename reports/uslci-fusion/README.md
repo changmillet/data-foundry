@@ -126,6 +126,10 @@ its retained input files before using it in a new comparison.
 
 ## Required Environment
 
+Live reports require an explicit `SUPABASE_DB_READONLY_URL` in the selected configuration.
+A missing or cleared reader stops the run. A writer-only override cannot supply or
+recover read access. See the [shared connection checks](../_fusion_lib/README.md#read-connections).
+
 ```bash
 export LCA_WORKSPACE_ROOT=/path/to/workspace
 export LCA_DATA_CONSOLE_ROOT=/path/to/tiangong-lca-data-console

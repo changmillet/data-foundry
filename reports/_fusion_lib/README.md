@@ -11,6 +11,21 @@ Per [`docs/capability-ownership-policy.md`](../../docs/capability-ownership-poli
 3. **Zero hardcoded production owner UUIDs or secrets**: Callers must supply owner UUIDs explicitly through CLI arguments or environment variables (`require_owner_user_id`), and `.env.main.local` values are never echoed or logged.
 4. **Zero automatic workspace deletion**: `retention.py` only inspects `.foundry/workspaces/` and renders human-reviewable Markdown/JSON inventory reports; it never deletes or modifies workspace files (see [`docs/workspace-retention-policy.md`](../../docs/workspace-retention-policy.md)).
 
+## Read connections
+
+Set `SUPABASE_DB_READONLY_URL` for the approved target. Do not copy a production
+credential to a development profile. Supplying only `SUPABASE_DB_URL` or explicitly
+clearing the reader prevents fallback to a default read address, including after a
+second environment load. Offline callers may pass `require_db_url=False` to inspect
+configuration without a connection. This does not permit a live read.
+
+The shared loader defaults to the Console main profile. The legacy USLCI and BAFU
+pool adapters keep their existing Console `.env` file selection. BAFU P4 and P6
+use the main profile if present, otherwise the Console `.env` file. These direct
+readers verify the session default and the actual explicit read-only transaction.
+They close on failure. A read-only transaction does not attest to the account's
+row visibility or the completeness of returned data.
+
 ## Modules
 
 | Module | Responsibility |
