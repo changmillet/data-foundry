@@ -89,9 +89,9 @@ checkPaths:
   - src/lib/import-curation/internal/mutation-manifest-workflow.ts
   - src/lib/import-curation/mutation-manifest.ts
   - test/commands/*.test.mts
-lastReviewedAt: 2026-12-14
-lastReviewedCommit: a3bbd72cbd23b16b7af25cff583614b836e25bcb
-lastReviewedNote: "Foundry #392 reviewed scientific repair. The optional Worker evidence transport preserves repository ownership."
+lastReviewedAt: 2026-12-15
+lastReviewedCommit: dee9ad43dec39a0f68a0c003770d29b250364d9b
+lastReviewedNote: "Foundry #408. Confirmed existing ownership for Process trace extraction and local sample preparation. No new command or service boundary."
 ---
 
 # Workspace Project Map

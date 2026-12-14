@@ -154,6 +154,9 @@ function makeUtils(root: string, canonicalFormatReference: JsonObject | null = n
       return path.isAbsolute(text) ? text : path.join(root, text);
     },
     sanitizePlaceholderText: (text: string, _path: unknown, stats: JsonObject) => {
+      // The generic production sanitizer also matches this phrase inside real prose.
+      if (text.trim().toLowerCase().includes("not declared in source package"))
+        return "Not specified";
       if (text === "<placeholder>") {
         stats.placeholder_sanitizations = Number(stats.placeholder_sanitizations ?? 0) + 1;
         return "";
@@ -368,6 +371,194 @@ test("bundle sanitization preserves source evidence while repairing process year
       utils.sanitizeBundlePayload(null, "process", "missing.json", stats, traceRows, []),
       null,
     );
+  });
+});
+
+function observeAnnualRepair(
+  utils: ReturnType<typeof makeUtils>,
+  value: unknown,
+  volumes: unknown[],
+) {
+  const payload = processPayload();
+  const container: JsonObject =
+    payload.processDataSet.modellingAndValidation.dataSourcesTreatmentAndRepresentativeness;
+  container.annualSupplyOrProductionVolume = structuredClone(value);
+  const stats = {
+    timestamp_normalizations: 0,
+    reference_year_repairs: 0,
+    annual_supply_repairs: 0,
+    removed_import_traces: 0,
+    removed_import_trace_namespaces: 0,
+    placeholder_sanitizations: 0,
+  };
+  const source: JsonObject =
+    payload.processDataSet.processInformation.dataSetInformation["common:other"];
+  source["tidasimport:sourceTrace"] = {
+    payload: sourceTrace({
+      attributes: volumes.map((entry) => ({ name: "productionVolume", value: entry })),
+    }),
+  };
+  const traces = utils.collectSourceTracePayloads(payload);
+  const traceRows: JsonObject[] = [];
+  const run = () =>
+    utils.sanitizeBundlePayload(payload, "process", "synthetic.json", stats, traceRows, traces);
+  run();
+  const first = structuredClone(container.annualSupplyOrProductionVolume);
+  run();
+  assert.deepEqual(container.annualSupplyOrProductionVolume, first);
+  assert.equal(traceRows.length, 1);
+  assert.equal(stats.reference_year_repairs, 1);
+  return { field: first, repaired: stats.annual_supply_repairs };
+}
+
+function annualSlot(text = "Not declared in source package", language = "en") {
+  return { "@xml:lang": language, "#text": text };
+}
+
+test("annual trace repair does not extract a fragment or erase ambiguous punctuation", () => {
+  withTempRoot("bundle-annual-negative", (root) => {
+    const utils = makeUtils(root);
+    for (const source of [
+      "1,5 kg/year",
+      "0,123 kg/year",
+      "1,23,456 kg/year",
+      "1'23 kg/year",
+      "12,000'001 t/year",
+      "238 TWh",
+      "2023 imports 33.3 million tons",
+      "1 kg/year or 2 kg/year",
+      "1 kg/year (first quarter only)",
+      "1 kg per year for 2023",
+      "1 kg or 3 t per year",
+      "1e kg/year",
+      "1.2.3 kg/year",
+      "1e500 kg/year",
+      "1e-500 kg/year",
+      "9999 missing-data-sentinel/year",
+      "in 2001, 2 kg/year",
+      "2 kg/year/source",
+      ["2 kg/year"],
+      { "#text": "2 kg/year" },
+    ]) {
+      assert.deepEqual(
+        observeAnnualRepair(utils, annualSlot(), [source]),
+        { field: annualSlot(), repaired: 0 },
+        JSON.stringify(source),
+      );
+    }
+  });
+});
+
+test("annual trace repair preserves original text and language boundaries", () => {
+  withTempRoot("bundle-annual-language", (root) => {
+    const utils = makeUtils(root);
+    for (const value of [
+      annualSlot("1.2 tonnes (historic)"),
+      annualSlot("Not declared in source package for this region"),
+      annualSlot("缺少原始资料", "zh"),
+      annualSlot(undefined, "fr"),
+      { "#text": "" },
+      [annualSlot("", "zh"), annualSlot()],
+      [annualSlot(), annualSlot("2 kg/年", "zh")],
+      [annualSlot(), annualSlot()],
+      [annualSlot(), "bad"],
+      [],
+      null,
+    ])
+      assert.deepEqual(observeAnnualRepair(utils, value, ["100 kg/year"]), {
+        field: value,
+        repaired: 0,
+      });
+    assert.deepEqual(observeAnnualRepair(utils, annualSlot(), ["10 kg/year", "20 kg/year"]), {
+      field: annualSlot(),
+      repaired: 0,
+    });
+  });
+});
+
+test("annual repair binds the Process trace and ignores exchange evidence and generic placeholders", () => {
+  withTempRoot("bundle-annual-ownership", (root) => {
+    const utils = makeUtils(root);
+    const cases = [
+      {
+        node: { name: "representativeness", attributes: { productionVolume: "15 kg/year" } },
+        expected: 1,
+      },
+      {
+        node: { name: "exchange", attributes: { productionVolume: "15 kg/year" } },
+        expected: 0,
+      },
+      {
+        node: { name: "representativeness", attributes: { productionVolume: ["15 kg/year"] } },
+        expected: 0,
+      },
+      {
+        node: {
+          name: "representativeness",
+          attributes: { productionVolume: "15 kg/year" },
+          children: [
+            { name: "exchange", attributes: [{ name: "productionVolume", value: "2 kg/year" }] },
+          ],
+        },
+        expected: 0,
+      },
+      {
+        node: { name: "exchange", attributes: [{ name: "productionVolume", value: "15 kg/year" }] },
+        expected: 0,
+      },
+      {
+        node: {
+          name: "representativeness",
+          attributes: [{ name: "productionVolume", value: "15 kg/year" }],
+        },
+        expected: 1,
+      },
+    ];
+    for (const { node, expected } of cases) {
+      const payload = processPayload();
+      const source: JsonObject =
+        payload.processDataSet.processInformation.dataSetInformation["common:other"];
+      source["tidasimport:sourceTrace"] = { payload: { dataset: { children: [node] } } };
+      const stats = {
+        annual_supply_repairs: 0,
+        reference_year_repairs: 0,
+        timestamp_normalizations: 0,
+        removed_import_traces: 0,
+        removed_import_trace_namespaces: 0,
+      };
+      utils.sanitizeBundlePayload(payload, "process", "synthetic.json", stats, [], [sourceTrace()]);
+      assert.equal(stats.annual_supply_repairs, expected);
+      assert.deepEqual(
+        payload.processDataSet.modellingAndValidation.dataSourcesTreatmentAndRepresentativeness
+          .annualSupplyOrProductionVolume,
+        expected ? annualSlot("15 kg/year") : annualSlot(),
+      );
+    }
+  });
+});
+
+test("a complete annual observation fills one missing English entry without rounding", () => {
+  withTempRoot("bundle-annual-positive", (root) => {
+    const utils = makeUtils(root);
+    for (const [source, expected] of [
+      ["1,234 kg/year", "1234 kg/year"],
+      ["53689 Mio.vkm/a", "53689 Mio.vkm/year"],
+      ["143'000 devices per year", "143000 devices/year"],
+      ["1'234'567.80 m3/yr", "1234567.80 m3/year"],
+      ["1.00000000000000009e-18 kg per year", "1.00000000000000009e-18 kg/year"],
+      ["0 t/a", "0 t/year"],
+      ["9999 kg/year", "9999 kg/year"],
+      ["1.5E+3 GWh / year", "1.5E+3 GWh/year"],
+    ] as const) {
+      assert.deepEqual(observeAnnualRepair(utils, annualSlot(), [source]), {
+        field: annualSlot(expected),
+        repaired: 1,
+      });
+      assert.deepEqual(observeAnnualRepair(utils, [annualSlot("")], [source]), {
+        field: [annualSlot(expected)],
+        repaired: 1,
+      });
+    }
   });
 });
 

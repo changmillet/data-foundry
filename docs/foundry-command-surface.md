@@ -26,9 +26,9 @@ checkPaths:
   - src/commands/**
   - test/unit/foundry-command-metadata.test.mts
   - test/unit/surface-audit-typescript.test.mts
-lastReviewedAt: 2026-11-25
-lastReviewedCommit: a191bd3dbe633e60ef40ab5fb6fc5e00c015fd02
-lastReviewedNote: "Foundry #306: retired completed historical JS-to-TS wave migration scaffolding tests in favor of zero-javascript-ratchet and toolchain-contract; command registry, consumer runtime disposition and public facade contracts remain unchanged."
+lastReviewedAt: 2026-12-15
+lastReviewedCommit: dee9ad43dec39a0f68a0c003770d29b250364d9b
+lastReviewedNote: "Foundry #408. No new command, option, report field or mutation surface."
 ---
 
 # Foundry Command Surface

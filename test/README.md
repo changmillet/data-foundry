@@ -19,9 +19,9 @@ checkPaths:
   - specs/ci/**
   - specs/module-budgets.json
   - test/**
-lastReviewedAt: 2026-12-14
-lastReviewedCommit: a3bbd72cbd23b16b7af25cff583614b836e25bcb
-lastReviewedNote: "Foundry #392 reviewed scientific repair. Added opt-in framed and large historical revision qualification on synthetic remote transport."
+lastReviewedAt: 2026-12-15
+lastReviewedCommit: dee9ad43dec39a0f68a0c003770d29b250364d9b
+lastReviewedNote: "Foundry #408. Added contract coverage for ambiguous quantities, multilingual preservation and independent trace handling."
 ---
 
 # Test Layout
