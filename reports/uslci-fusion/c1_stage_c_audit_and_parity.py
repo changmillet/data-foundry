@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
-import csv
 import gzip
 import json
 import math
@@ -31,7 +30,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 _REPORTS_DIR = str(Path(__file__).resolve().parent.parent)
 if _REPORTS_DIR not in sys.path:
     sys.path.insert(0, _REPORTS_DIR)
+import benchmark_evidence  # noqa: E402
 import _common  # noqa: E402
+from supply_evidence import assess_exchanges  # noqa: E402
 from b4_classification_and_location import CpcManualReviewRequired, product_evidence_cpc  # noqa: E402
 from _fusion_lib import parity, verify as fusion_verify  # noqa: E402
 
@@ -519,7 +520,13 @@ def main() -> None:
     # ============================================================
     # D1: Source Fidelity against merged_source_09_elci
     # ============================================================
-    src_olca_procs = {json.loads(p.read_text())["@id"].lower(): json.loads(p.read_text()) for p in (ws / "merged_source_09_elci/processes").glob("*.json")}
+    src_olca_procs = {}
+    for path in (ws / "merged_source_09_elci/processes").glob("*.json"):
+        source = json.loads(path.read_text(encoding="utf-8"))
+        pid = source["@id"].lower()
+        if pid in src_olca_procs:
+            raise ValueError("duplicate source process identity")
+        src_olca_procs[pid] = source
     live_proc_by_id = {str(r["id"]).lower(): r for r in proc_rows if r.get("state_code") == 0}
     d1_matched = 0
     d1_ex_count_exact = 0
@@ -670,36 +677,7 @@ def main() -> None:
     ef31_gwp = {fid: val for (fid, d), val in ef31_gwp_by_dir.items() if d == "output"}
     uslci_flow_by_id = {str(r["id"]).lower(): r for r in flow_rows if r.get("state_code") == 0}
 
-    ef_pub_ex = 0
-    ef_priv_ex = 0
-    ef_pub_ids: set[str] = set()
-    ef_priv_ids: set[str] = set()
-    ef_lcia_hit_ex = 0
-    ef_lcia_hit_ids: set[str] = set()
-    prod_ex = 0
-    ghg_biogenic_leak_suspects = 0
-
-    for r in proc_rows:
-        if r.get("state_code") != 0:
-            continue
-        exs = as_list(((r["json_ordered"]["processDataSet"].get("exchanges") or {}).get("exchange")))
-        for ex in exs:
-            ref = ex.get("referenceToFlowDataSet") or {}
-            fid = str(ref.get("@refObjectId") or "").lower()
-            if fid in pub_flow_by_id:
-                ef_pub_ex += 1
-                ef_pub_ids.add(fid)
-                if fid in flow_methods:
-                    ef_lcia_hit_ex += 1
-                    ef_lcia_hit_ids.add(fid)
-            elif fid in uslci_flow_by_id:
-                fdoc = uslci_flow_by_id[fid]["json_ordered"]["flowDataSet"]
-                ft = str(((fdoc.get("modellingAndValidation") or {}).get("LCIMethod") or {}).get("typeOfDataSet") or "")
-                if ft == "Elementary flow":
-                    ef_priv_ex += 1
-                    ef_priv_ids.add(fid)
-                else:
-                    prod_ex += 1
+    reuse, demands = assess_exchanges(proc_rows, flow_rows, pub_flows_meta, lcia_rows, src_olca_procs, ws)
 
     # Cross-account st=0 duplicate overlap (full-DB service fact vs USLCI RLS-visible!)
     other_by_name_type: dict[tuple[str, str], set[str]] = defaultdict(set)
@@ -717,7 +695,9 @@ def main() -> None:
     cross_ef_overlap = 0
     cross_pw_overlap = 0
     cross_by_owner = Counter()
-    for fid, fr in uslci_flow_by_id.items():
+    for fr in flow_rows:
+        if fr.get("state_code") != 0:
+            continue
         fds = fr["json_ordered"]["flowDataSet"]
         dsi = fds["flowInformation"]["dataSetInformation"]
         bn = get_en((dsi.get("name") or {}).get("baseName")).lower()
@@ -737,14 +717,7 @@ def main() -> None:
                 cross_by_owner[f"{ow}:{ft}"] += 1
 
     d3 = {
-        "ef_exchanges_public_st100": ef_pub_ex,
-        "ef_exchanges_private_st0": ef_priv_ex,
-        "ef_exchange_public_reuse_pct": round(100.0 * ef_pub_ex / max(ef_pub_ex + ef_priv_ex, 1), 2),
-        "ef_unique_public_st100": len(ef_pub_ids),
-        "ef_unique_private_st0": len(ef_priv_ids),
-        "ef_lcia_any_method_hit_unique": len(ef_lcia_hit_ids),
-        "ef_lcia_any_method_hit_exchanges": ef_lcia_hit_ex,
-        "ef_lcia_any_method_hit_exchange_pct": round(100.0 * ef_lcia_hit_ex / max(ef_pub_ex + ef_priv_ex, 1), 2),
+        **reuse,
         "public_lcia_method_count": len(method_names),
         "public_traci_method_count": sum(1 for n in method_names.values() if "traci" in n.lower()),
         "cross_account_overlap_service_fact": {
@@ -771,58 +744,13 @@ def main() -> None:
     ]
     mat_rep = vmr.evaluate_process_matrix(m_recs, fail_on_raw_self_loop=True, check_solve=True, full_solve=True)
 
-    # Disconnected product/waste inputs (no QRef provider in USLCI upgraded DB)
-    qref_provider_flows: set[tuple[str, str]] = set()
-    for rec in m_recs:
-        pds = rec.doc["processDataSet"]
-        qiid = str(((pds["processInformation"].get("quantitativeReference") or {}).get("referenceToReferenceFlow") or ""))
-        for ex in as_list(((pds.get("exchanges") or {}).get("exchange"))):
-            if str(ex.get("@dataSetInternalID") or "") == qiid:
-                ref = ex.get("referenceToFlowDataSet") or {}
-                qref_provider_flows.add((str(ref.get("@refObjectId") or "").lower(), str(ref.get("@version") or "")))
-                break
-
-    unlinked_by_bucket = Counter()
-    unlinked_flows_detail: dict[str, dict[str, Any]] = {}
-    for rec in m_recs:
-        pds = rec.doc["processDataSet"]
-        qiid = str(((pds["processInformation"].get("quantitativeReference") or {}).get("referenceToReferenceFlow") or ""))
-        for ex in as_list(((pds.get("exchanges") or {}).get("exchange"))):
-            if str(ex.get("@dataSetInternalID") or "") == qiid:
-                continue
-            ref = ex.get("referenceToFlowDataSet") or {}
-            fid = str(ref.get("@refObjectId") or "").lower()
-            fver = str(ref.get("@version") or "")
-            if fid in uslci_flow_by_id:
-                fdoc = uslci_flow_by_id[fid]["json_ordered"]["flowDataSet"]
-                ft = str(((fdoc.get("modellingAndValidation") or {}).get("LCIMethod") or {}).get("typeOfDataSet") or "")
-                direction = str(ex.get("exchangeDirection") or "")
-                is_demand = (ft == "Product flow" and direction == "Input") or (ft == "Waste flow" and direction == "Output")
-                if is_demand and (fid, fver) not in qref_provider_flows:
-                    sd = get_en(ref.get("common:shortDescription"))
-                    if "USEEIO" in sd:
-                        bucket = "USEEIO_bridge_cutoff"
-                    elif "CUTOFF" in sd:
-                        bucket = "eLCI_or_USLCI_CUTOFF"
-                    elif "USFS" in sd or "forestry" in sd.lower():
-                        bucket = "USFS_bridge_cutoff"
-                    elif ft == "Waste flow":
-                        bucket = "unlinked_waste_treatment"
-                    else:
-                        bucket = "other_unlinked_product_input"
-                    unlinked_by_bucket[bucket] += 1
-                    ent = unlinked_flows_detail.setdefault(fid, {"flow_id": fid, "name": sd, "flow_type": ft, "bucket": bucket, "consumer_exchanges": 0})
-                    ent["consumer_exchanges"] += 1
-
     d4 = {
         "matrix_status": mat_rep.get("status"),
         "metrics": mat_rep.get("metrics"),
         "blocker_count": len(mat_rep.get("blockers") or []),
         "advisory_count": len(mat_rep.get("advisories") or []),
         "solve": mat_rep.get("solve"),
-        "disconnected_upstream_exchanges_by_bucket": dict(unlinked_by_bucket),
-        "disconnected_unique_flows_count": len(unlinked_flows_detail),
-        "top_disconnected_flows": sorted(unlinked_flows_detail.values(), key=lambda x: -x["consumer_exchanges"])[:25],
+        **demands,
     }
 
     # ============================================================
@@ -830,11 +758,7 @@ def main() -> None:
     # ============================================================
     print("[C1] Running D5 LIVE DB sparse LU solve vs openLCA 09.0 + eLCI benchmark...", flush=True)
     olca_csv = ws / args.olca_csv
-    olca_rows = {}
-    if olca_csv.is_file():
-        for row in csv.DictReader(olca_csv.open("r", encoding="utf-8")):
-            if row.get("status") == "ok":
-                olca_rows[row["process_id"].lower()] = row
+    olca_rows = benchmark_evidence.read_benchmarks(olca_csv) if olca_csv.is_file() else {}
 
     # Assemble live technosphere A (n x n) and biosphere gwp / co2_air vectors (length n) directly from live DB rows
     n = len(m_recs)
@@ -900,74 +824,34 @@ def main() -> None:
 
     for pid, orow in sorted(olca_rows.items()):
         idx = pid_to_idx.get(pid)
-        if idx is None:
-            continue
-        # openLCA ProductSystem (`data/create/system`) evaluates `olca_ref_amount` in the flow's canonical reference unit
-        # (e.g., 1.0 MJ for eLCI 1.0 MWh processes, 1.0 kg for 1.0 sh tn processes), matching `orow["ref_amount"]`!
-        ol_amt = float(orow.get("ref_amount") or 1.0)
-        db_gwp = float(total_gwp_per_unit[idx] * ol_amt)
-        db_co2 = float(total_co2_per_unit[idx] * ol_amt)
-        ol_ipcc = float(orow.get("IPCC:AR6-100") or 0.0)
-        ol_traci = float(orow.get("TRACI:Global warming") or 0.0)
-        ol_co2 = float(orow.get("LCI:CO2_air_kg") or orow.get("LCI:carbon dioxide") or 0.0)
-        qa_benchmark_records.append({
-            "process_id": pid,
-            "process_name": orow.get("process_name", ""),
-            "benchmark_value": ol_ipcc,
-            "calculated_value": db_gwp,
-            "benchmark_unit": olca_canonical_unit_by_pid.get(pid) or str(orow.get("ref_unit") or "").strip(),
-            "calculated_unit": qref_unit_by_idx[idx],
-        })
+        model = None if idx is None else (
+            float(qref_amt[idx]), float(total_gwp_per_unit[idx]), float(total_co2_per_unit[idx])
+        )
+        row = benchmark_evidence.compare(orow, src_olca_procs.get(pid), model=model)
+        parity_rows.append(row)
+        if idx is not None and row["ipcc_status"] in {"ok", "zero", "below_threshold"}:
+            qa_benchmark_records.append({
+                "process_id": pid, "process_name": row["process_name"],
+                "benchmark_value": row["olca_ipcc_ar6_100"], "calculated_value": row["db_ef31_gwp"],
+                "benchmark_unit": olca_canonical_unit_by_pid.get(pid) or str(orow.get("ref_unit") or "").strip(),
+                "calculated_unit": qref_unit_by_idx[idx],
+            })
+        for key, ratios in (("ratio_db_vs_ipcc", gwp_ratios_ipcc),
+                            ("ratio_db_vs_traci", gwp_ratios_traci), ("ratio_co2", co2_ratios)):
+            if row[key] is not None:
+                ratios.append(row[key])
+        ipcc = row["ratio_db_vs_ipcc"]
+        if ipcc is not None and abs(ipcc - 1.0) > 0.10:
+            outliers.append({
+                "process_id": pid, "process_name": row["process_name"],
+                "db_ef31_gwp": row["db_ef31_gwp"], "olca_ipcc_ar6": row["olca_ipcc_ar6_100"],
+                "olca_traci_gwp": row["olca_traci_gwp"], "ratio_ipcc": ipcc, "ratio_co2": row["ratio_co2"],
+            })
 
-        r_ipcc = (db_gwp / ol_ipcc) if ol_ipcc > 1e-12 else None
-        r_traci = (db_gwp / ol_traci) if ol_traci > 1e-12 else None
-        r_co2 = (db_co2 / ol_co2) if ol_co2 > 1e-12 else None
-
-        if r_ipcc is not None and math.isfinite(r_ipcc):
-            gwp_ratios_ipcc.append(r_ipcc)
-            if abs(r_ipcc - 1.0) > 0.10:
-                outliers.append({
-                    "process_id": pid,
-                    "process_name": orow.get("process_name", ""),
-                    "db_ef31_gwp": round(db_gwp, 6),
-                    "olca_ipcc_ar6": round(ol_ipcc, 6),
-                    "olca_traci_gwp": round(ol_traci, 6),
-                    "ratio_ipcc": round(r_ipcc, 4),
-                    "ratio_co2": round(r_co2, 4) if r_co2 is not None else None,
-                })
-        if r_traci is not None and math.isfinite(r_traci):
-            gwp_ratios_traci.append(r_traci)
-        if r_co2 is not None and math.isfinite(r_co2):
-            co2_ratios.append(r_co2)
-
-        parity_rows.append({
-            "process_id": pid,
-            "process_name": orow.get("process_name", ""),
-            "process_type": orow.get("process_type", ""),
-            "ref_amount_tidas": round(float(qref_amt[idx]), 8),
-            "olca_ref_amount": orow.get("ref_amount", ""),
-            "olca_ref_unit": orow.get("ref_unit", ""),
-            "db_ef31_gwp": round(db_gwp, 8),
-            "olca_ipcc_ar6_100": round(ol_ipcc, 8),
-            "olca_traci_gwp": round(ol_traci, 8),
-            "ratio_db_vs_ipcc": round(r_ipcc, 6) if r_ipcc is not None else "",
-            "ratio_db_vs_traci": round(r_traci, 6) if r_traci is not None else "",
-            "db_co2_air": round(db_co2, 8),
-            "olca_co2_air": round(ol_co2, 8),
-            "ratio_co2": round(r_co2, 6) if r_co2 is not None else "",
-        })
-
-    # Write parity CSV
     parity_csv = out_dir / "stage_c_09_live_db_vs_olca_parity.csv"
-    if parity_rows:
-        with parity_csv.open("w", newline="", encoding="utf-8") as fh:
-            w = csv.DictWriter(fh, fieldnames=list(parity_rows[0].keys()))
-            w.writeheader()
-            w.writerows(parity_rows)
-
     d5 = {
         "unmatched_supply_residuals": replay.cutoffs,
-        "benchmark_matched_processes": len(parity_rows),
+        "benchmark_matched_processes": sum(row["ref_amount_tidas"] is not None for row in parity_rows),
         "live_db_ef31_vs_olca_ipcc_ar6_100": pct_summary(gwp_ratios_ipcc),
         "live_db_ef31_vs_olca_traci_gwp": pct_summary(gwp_ratios_traci),
         "live_db_co2_air_vs_olca_co2": pct_summary(co2_ratios),
@@ -979,7 +863,7 @@ def main() -> None:
         "gt_10pct_outliers_method": "ipcc_ar6_100",
         "gt_10pct_outliers_count": len(outliers),
         "gt_10pct_outliers": sorted(outliers, key=lambda x: -abs(x["ratio_ipcc"] - 1.0))[:25],
-        "parity_csv": str(parity_csv),
+        **benchmark_evidence.write_detail(parity_csv, parity_rows),
     }
 
     # ============================================================
@@ -1078,6 +962,7 @@ def main() -> None:
     )
 
     release_qa_redlines["worker_solver_parity"]["context"] = context
+    benchmark_evidence.record_completeness(release_qa_redlines, parity_rows)
     report = {
         "d1_source_fidelity": d1,
         "d2_schema_hygiene": d2,

@@ -26,6 +26,8 @@ import re
 import time
 from typing import Any
 
+from benchmark_table import load_benchmark
+
 SCRIPT_DIR = Path(__file__).resolve().parent
 FOUNDRY_ROOT = SCRIPT_DIR.parents[1]
 WS_ROOT = FOUNDRY_ROOT.parent
@@ -482,6 +484,20 @@ def load_json_if_exists(path: Path) -> dict[str, Any]:
     return {}
 
 
+def benchmark_evidence(directory: Path, comparison: dict[str, Any]) -> tuple[dict[str, Any], str, str]:
+    attachments = comparison.get("inputs", {}).get("candidate", {}).get("non_xml_attachments")
+    metric = {"official_2025_lcia_xlsx_matched": None, "2026_zip_attachments": attachments}
+    if not (directory / "benchmark-bafu2025-lcia.csv").is_file():
+        return metric, "仍存在", "The 2025 benchmark CSV is missing. Coverage is unverified."
+    matched, total = load_benchmark(directory)
+    metric.update(official_2025_lcia_xlsx_matched=len(matched), official_2025_lcia_xlsx_rows=total)
+    note = (
+        f"Matched {len(matched):,} of {total:,} official 2025 workbook rows "
+        f"({len(matched) / total:.4%}). The 2026 evidence profile still needs review."
+    )
+    return metric, "部分解决", note
+
+
 def main() -> int:
     t0 = time.monotonic()
     print("[D9] Starting D9b full post-07-25 diff + D9a historical regression audit...", flush=True)
@@ -801,9 +817,7 @@ def main() -> int:
             st = "部分解决"
             note = "German synonyms preserved (11,179 in 07-25 delivery census) while EcoSpold1 localName synchronized to English name; see D7."
         elif bid == "PROFILE-EVIDENCE-001":
-            metric = {"official_2025_lcia_xlsx_matched": 11744, "2026_zip_attachments": 0}
-            st = "部分解决"
-            note = "2026-v1 zip still has 0 non-XML attachments, but official BAFU-2025 version2_LCIA Results.xlsx (99.97% UUID match) recovered as D6 reference benchmark."
+            metric, st, note = benchmark_evidence(WS_OUT, cmp_0715)
         elif bid == "RAW-PERSON-ID-001":
             metric = {"contact_rows_st100": 1}
             st = "已失效"

@@ -26,6 +26,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import _db  # noqa: E402
+import zh_flow_evidence as evidence  # noqa: E402
 
 BAFU_TABLES: tuple[str, ...] = (
     "unitgroups",
@@ -404,26 +405,20 @@ def profile_table_multilang(table: str, rows: list[dict[str, Any]]) -> dict[str,
 def analyze_process_flow_pairing(
     proc_rows: list[dict[str, Any]],
     flow_rows: list[dict[str, Any]],
+    public_flows: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    bafu_flows_by_id: dict[str, dict[str, Any]] = {}
-    flow_types = Counter()
-    for fr in flow_rows:
-        jo = fr["json_ordered"]
-        body = jo.get("flowDataSet") or {}
-        ftype = (
-            ((body.get("modellingAndValidation") or {}).get("LCIMethod") or {}).get("typeOfDataSet")
-            or "UNKNOWN"
-        )
-        flow_types[ftype] += 1
-        bafu_flows_by_id[fr["id"]] = {
-            "id": fr["id"],
-            "version": fr["version"],
-            "flow_type": ftype,
-            "name": ((body.get("flowInformation") or {}).get("dataSetInformation") or {}).get("name"),
-        }
+    private = evidence.index_flows(flow_rows)
+    public = evidence.index_flows(public_flows)
+    if private.keys() & public.keys():
+        raise ValueError("Overlapping private and public flow versions")
+    kinds = {}
+    for key, fr in private.items():
+        body = fr["json_ordered"]["flowDataSet"]
+        method = (body.get("modellingAndValidation") or {}).get("LCIMethod") or {}
+        kinds[key] = method.get("typeOfDataSet") or "UNKNOWN"
 
-    ref_flow_to_procs: dict[str, list[str]] = defaultdict(list)
-    proc_to_ref_flow: dict[str, dict[str, Any]] = {}
+    ref_flow_to_procs: Counter[evidence.Key] = Counter()
+    unresolved = 0
     multi_qref = 0
     missing_qref = 0
     st100_ref_procs = 0
@@ -439,47 +434,32 @@ def analyze_process_flow_pairing(
                 missing_qref += 1
             else:
                 multi_qref += 1
-        exs = as_list((body.get("exchanges") or {}).get("exchange"))
-        ex_by_iid = {str(ex.get("@dataSetInternalID") or "").strip(): ex for ex in exs if isinstance(ex, dict)}
-        matched_flow_id = None
-        matched_flow_ver = None
-        for iid in ref_ids:
-            ex = ex_by_iid.get(iid)
-            if isinstance(ex, dict):
-                rf = ex.get("referenceToFlowDataSet")
-                if isinstance(rf, dict):
-                    matched_flow_id = str(rf.get("@refObjectId") or "").strip()
-                    matched_flow_ver = str(rf.get("@version") or "").strip()
-                    break
-        if matched_flow_id:
-            in_bafu = matched_flow_id in bafu_flows_by_id
-            if in_bafu:
-                bafu_ref_procs += 1
-                ref_flow_to_procs[matched_flow_id].append(pr["id"])
-            else:
-                st100_ref_procs += 1
-            proc_to_ref_flow[pr["id"]] = {
-                "ref_flow_id": matched_flow_id,
-                "ref_flow_version": matched_flow_ver,
-                "in_bafu_st0": in_bafu,
-            }
+            continue
+        try:
+            key = evidence.reference_flow(pr)
+        except (KeyError, ValueError):
+            unresolved += 1
+            continue
+        if key in private:
+            bafu_ref_procs += 1
+            ref_flow_to_procs[key] += 1
+        elif key in public:
+            st100_ref_procs += 1
+        else:
+            unresolved += 1
 
-    referenced_bafu_flow_ids = set(ref_flow_to_procs.keys())
-    unpaired_bafu_flows_by_type = Counter()
-    for fid, info in bafu_flows_by_id.items():
-        if fid not in referenced_bafu_flow_ids:
-            unpaired_bafu_flows_by_type[info["flow_type"]] += 1
-
-    card_hist = Counter(len(v) for v in ref_flow_to_procs.values())
+    unpaired_bafu_flows_by_type = Counter(kind for k, kind in kinds.items() if k not in ref_flow_to_procs)
+    card_hist = Counter(ref_flow_to_procs.values())
     return {
         "total_processes": len(proc_rows),
         "total_bafu_flows": len(flow_rows),
-        "bafu_flow_types": dict(flow_types),
+        "bafu_flow_types": dict(Counter(kinds.values())),
+        "procs_with_unresolved_ref_flow": unresolved,
         "procs_with_bafu_ref_flow": bafu_ref_procs,
         "procs_with_public_ref_flow": st100_ref_procs,
         "procs_missing_qref": missing_qref,
         "procs_multi_qref": multi_qref,
-        "unique_bafu_ref_flows": len(referenced_bafu_flow_ids),
+        "unique_bafu_ref_flows": len(ref_flow_to_procs),
         "ref_flow_to_proc_cardinality": {str(k): int(v) for k, v in sorted(card_hist.items())},
         "unpaired_bafu_flows_by_type": dict(unpaired_bafu_flows_by_type),
     }
@@ -571,7 +551,9 @@ def main() -> int:
         profiles[tbl] = profile_table_multilang(tbl, all_data[tbl])
         print(f"[profile] {tbl}: {profiles[tbl]['multilang_path_count']} paths profiled in {time.monotonic() - t0:.1f}s", flush=True)
 
-    pairing = analyze_process_flow_pairing(all_data["processes"], all_data["flows"])
+    pairing = analyze_process_flow_pairing(
+        all_data["processes"], all_data["flows"], load_jsonl_gz(ref_dir / "ref_st100_flows.jsonl.gz")
+    )
     print(f"[pairing] {json.dumps(pairing, ensure_ascii=False)}", flush=True)
 
     # Print full path breakdown table

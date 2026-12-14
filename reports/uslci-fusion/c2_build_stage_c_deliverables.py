@@ -24,7 +24,16 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import benchmark_evidence  # noqa: E402
 import _common  # noqa: E402
+from supply_evidence import validate_inventory  # noqa: E402
+
+
+def _ratio_text(summary: dict[str, Any]) -> str:
+    if not summary["n"]:
+        return "无有效比值。"
+    values = "，".join(f"±{t}% 内占 {summary[f'within_{t}pct']}%" for t in (5, 10, 25))
+    return f"有效比值 {summary['n']} 个，零比值 {summary['zeros']} 个，中位数 {summary['median']}，{values}。"
 
 
 def style_sheet(ws: Any, col_widths: dict[int, float] | None = None) -> None:
@@ -58,6 +67,29 @@ def style_sheet(ws: Any, col_widths: dict[int, float] | None = None) -> None:
             ws.column_dimensions[get_column_letter(idx)].width = min(max(max_len + 3, 12), 54)
 
 
+def demand_sheet(wb: Workbook, inventory: dict[str, Any]) -> None:
+    validate_inventory(inventory)
+    sheet = wb.create_sheet("03_未匹配需求交换")
+    columns = [
+        ("过程", "process_id"), ("过程版本", "process_version"), ("交换序号", "exchange_id"),
+        ("流", "flow_id"), ("流版本", "flow_version"), ("流类型", "flow_type"),
+        ("可见范围", "visibility"), ("方向", "direction"), ("数量符号", "amount_sign"),
+        ("来源类别", "bucket"), ("原过程", "source_process"), ("源内部编号", "source_internal_id"),
+    ]
+    sheet.append([label for label, _ in columns])
+    for idx, item in enumerate(inventory["unmatched_demands"], 2):
+        for col, (_, key) in enumerate(columns, 1):
+            cell = sheet.cell(row=idx, column=col, value=item[key])
+            cell.data_type = "s"
+    sheet.freeze_panes = "A2"
+    sheet.auto_filter.ref = sheet.dimensions
+    style_sheet(sheet, {1: 40, 2: 16, 3: 14, 4: 40, 5: 16, 6: 18, 7: 14, 8: 12, 9: 13, 10: 23, 11: 40, 12: 14})
+
+
+def _percent(value: float | None) -> str:
+    return "无分母" if value is None else f"{value:.2f}%"
+
+
 def main() -> None:
     ws_dir = _common.resolve_workspace_dir()
     c_dir = ws_dir / "stage_c_audit"
@@ -73,7 +105,11 @@ def main() -> None:
     d2 = c["d2_schema_hygiene"]
     d3 = c["d3_reuse_and_cross_account"]
     d4 = c["d4_matrix_and_cutoffs"]
+    validate_inventory(d4)
+    reuse = d3["ef_exchange_public_reuse_pct"]
+    private_pct = _percent(None if reuse is None else 100.0 - reuse)
     d5 = c["d5_lcia_and_olca_parity"]
+    benchmark_rows = benchmark_evidence.read_detail(d5)
     d6 = c["d6_classification_and_geography"]
     gates = c.get("release_qa_redlines") or {}
     worker = gates.get("worker_solver_parity") or {}
@@ -114,9 +150,9 @@ def main() -> None:
             "theme": "T1",
             "scope_fact_type": "USLCI RLS-visible",
             "count": sum(disc_b.values()),
-            "title": "未闭合的上游外部桥接与 CUTOFF 流（USEEIO / USFS / eLCI CUTOFF）",
-            "evidence": f"共 {d4['disconnected_unique_flows_count']} 条产品/废物流（{sum(disc_b.values())} 条需求交换）无 USLCI 内部供应过程：{json.dumps(disc_b, ensure_ascii=False)}",
-            "recommendation": "按既定决策暂仅导入 614 个电力闭包并完整建档；后续按优先级引入 USFS/USEEIO 或对接公共库。",
+            "title": "快照中未匹配同版本参考流的需求交换",
+            "evidence": f"共 {sum(disc_b.values())} 条声明需求，涉及 {d4['disconnected_unique_flows_count']} 个流版本。按来源统计 {json.dumps(disc_b, ensure_ascii=False)}。未识别交换 {d4['untyped_exchanges']} 条。",
+            "recommendation": "按原交换核对截断、桥接、流类型及实际供应余额，保留未证实项。",
             "status": "open_deferred_by_scope",
         },
         {
@@ -138,8 +174,8 @@ def main() -> None:
             "theme": "T3",
             "scope_fact_type": "Full-DB service fact",
             "count": d3["ef_unique_private_st0"],
-            "title": "剩余私有基本流未获公共 LCIA 因子覆盖及跨账号 st=0 重复",
-            "evidence": f"USLCI 保留 {d3['ef_unique_private_st0']} 条私有基本流（{d3['ef_exchanges_private_st0']} 条交换，占 {100.0 - d3['ef_exchange_public_reuse_pct']:.2f}%）；全库其他账号 st=0 池（{cross.get('other_owner_st0_flow_pool_size', 0)} 条）中存在 {cross.get('uslci_private_ef_overlapping_other_owners', 0)} 条私有基本流与 {cross.get('uslci_private_product_waste_overlapping_other_owners', 0)} 条产品/废物流同名/同 CAS 重叠。",
+            "title": "私有基本流与跨账号重叠待核实",
+            "evidence": f"USLCI 保留 {d3['ef_unique_private_st0']} 条私有基本流（{d3['ef_exchanges_private_st0']} 条交换，占 {private_pct}）；全库其他账号 st=0 池（{cross.get('other_owner_st0_flow_pool_size', 0)} 条）中存在 {cross.get('uslci_private_ef_overlapping_other_owners', 0)} 条私有基本流与 {cross.get('uslci_private_product_waste_overlapping_other_owners', 0)} 条产品/废物流同名/同 CAS 重叠。",
             "recommendation": "在跨库公共池治理（T3）中优先审核高频私有基本流与跨账号重叠流晋升为 st=100 并补充 EF 3.1 特征化因子。",
             "status": "open_post_upgrade_cleaning",
         },
@@ -218,7 +254,7 @@ def main() -> None:
     ]
 
     themes = [
-        ("T1", "P2", "外部上游桥接扩展（USFS / USEEIO / 下轮 USLCI v1.2026-12.0 增量）", f"补齐剩余 {sum(disc_b.values())} 条未连接需求交换及下版本 12.0 增量同步。"),
+        ("T1", "P2", "外部上游桥接扩展（USFS / USEEIO / 下轮 USLCI v1.2026-12.0 增量）", f"核实 {sum(disc_b.values())} 条声明需求，单列明确截断、外部桥接和其他来源。"),
         ("T2", "P2", "公共 LCIA 方法扩展（TRACI 2.1）与生物源碳核算展示", "在公共 st=100 方法池引入 TRACI 2.1，消除北美评价指标缺口。"),
         ("T3", "P2", "高频私有基本流与跨账号 st=0 重复流公共池晋升", f"推进 {d3['ef_unique_private_st0']} 条私有基本流及 {cross.get('uslci_private_ef_overlapping_other_owners', 0)} 条跨账号重叠流晋升 st=100。"),
         ("T4", "P3", "全库中文（zh）双语本地化与同义词补齐", f"覆盖 {zh_c.get('processes_total', 0)} 过程与 {zh_c.get('flows_total', 0)} 流的中英双语 name/generalComment/synonyms。"),
@@ -249,7 +285,7 @@ def main() -> None:
 
     disc_md_lines = []
     for f in (d4.get("top_disconnected_flows") or [])[:15]:
-        disc_md_lines.append(f"| `{f['flow_id'][:8]}` | {f['bucket']} | {f['flow_type']} | {f['consumer_exchanges']} | {f['name'][:65]} |")
+        disc_md_lines.append(f"| `{f['flow_id']}` | {f['flow_version']} | {f['bucket']} | {f['flow_type']} | {f['consumer_exchanges']} |")
     disc_md = "\n".join(disc_md_lines) if disc_md_lines else "| - | - | - | 0 | - |"
 
     ui_summary_md = (
@@ -279,9 +315,9 @@ def main() -> None:
 | **双 Schema 报错（`tidas-tools` + `tidas-spec`）** | `2,103 / 2,103` 流失败（100% 卫生/Schema 报错） | **`{d2['dual_schema_errors_total']}` / 全库**（流卫生阻断 **`{d2['flow_hygiene_blocking_total']}`**，均为跨账号/WAF 保护留存的 3 条遗留流，3,541 升级流 **0** 报错） | 快照观测 |
 | **卫生哨兵（`1900-01-01` / `tidasimport:*` / UUID 描述）** | 2,103 流 + 439 源带哨兵；1,515 conversionGap；125 UUID 描述 | 全部 **`{d2['sentinel_1900_timestamp_count']}` / `{d2['tidasimport_tag_leak_count']}` / `{d2['raw_uuid_short_description_count']}`**（残留 4 条均属 `USLCI-C-009` 未动遗留行，6,220 升级行全 **0**） | 快照观测 |
 | **引用闭包断链** | `142` 条悬空 contact 断链 + 17 条双版本冗余流 | **`{d7['unresolved_reference_count']}` 条断链**（仅跨账号留存旧流 `4624deff`；全部 2,099 活跃过程与 3,541 升级流 **0** 断链） | 快照观测 |
-| **基本流公共 `st=100` 复用率（按交换）** | 含 14 项严重 GHG 化石→生物源/LULUCF 与单位错误 | **`{d3['ef_exchange_public_reuse_pct']}%`**（`{d3['ef_exchanges_public_st100']:,}` / `{d3['ef_exchanges_public_st100'] + d3['ef_exchanges_private_st0']:,}`） | 快照观测 |
+| **基本流公共 `st=100` 复用率（按交换）** | 含 14 项严重 GHG 化石→生物源/LULUCF 与单位错误 | **`{_percent(reuse)}`**（`{d3['ef_exchanges_public_st100']:,}` / `{d3['ef_exchanges_public_st100'] + d3['ef_exchanges_private_st0']:,}`） | 快照观测 |
 | **矩阵就绪度（Hawkins-Simon + 全量 LU）** | 4 个硬自环（原样导入 `09.0` 将爆 **121 个硬自环**） | **`{d4['matrix_status'].upper()}`**：**`{m_met.get('raw_self_loop_ge_one_total', 0)}`** 自环、最大 SCC 谱半径 **`{m_met.get('max_scc_spectral_radius', 0):.4f}`**、**`{m_solve.get('sampled_solves', 0)}/{m_met.get('process_count', 0)}`** LU 样本求解 | 快照观测 |
-| **Python 离线 EF 3.1 与 openLCA IPCC AR6-100 样本对标** | ±5% 为 1.06% | 样本 {ipcc_s.get('n', 0)} 个，±5% 为 {ipcc_s.get('within_5pct', 'N/A')}% | 样本统计 |
+| **Python 离线 EF 3.1 与 openLCA IPCC AR6-100 样本对标** | ±5% 为 1.06% | {_ratio_text(ipcc_s)} | 样本统计 |
 | **CPC 2.1 结构覆盖** | 未复核 | {cpc_present}/{d6['product_waste_flows_total']} 条有分类链。产品用途核对见 D6。 | 结构统计 |
 | **120 行位级回读 & `rule_verification`** | 100% `rule_verification = NULL` | 120 行随机回读偏差 **`{(b7.get('readback_120') or {}).get('diffs_count', 0)}`**；`rule_verification=true` 见 D2/D8 明细 | 快照观测 |
 
@@ -303,8 +339,8 @@ def main() -> None:
 
 ### D3. 基本流/支持资产复用纯度与跨账号重复（区分 RLS 与全库服务视角）
 - **基本流公共 `st=100` 复用（USLCI RLS 可见事实）**：
-  - 交换层面：**`{d3['ef_exchanges_public_st100']:,}` / `{d3['ef_exchanges_public_st100'] + d3['ef_exchanges_private_st0']:,}`（`{d3['ef_exchange_public_reuse_pct']}%`）**直接指向公共 `st=100` 规范流（其中确定性规则 `4,360` 流 + 独立双阶段 AI 提案与对抗审计共识新增 `27` 流，拦截 4 条低纯度候选），全部 14 项历史 `decisions-v6` GHG 化石→生物源/LULUCF 误映射与异量纲 Bug 均已根治。
-  - 去重流层面：`{d3['ef_unique_public_st100']:,}` 条公共 `st=100` 基本流 + `{d3['ef_unique_private_st0']:,}` 条 USLCI 私有 `st=0` 基本流（剩余私有流仅占 `{100.0 - d3['ef_exchange_public_reuse_pct']:.2f}%` 交换量，无公共精确等价项，严守 fail-closed 零污染原则）。
+  - 公开基本流交换占 `{d3['ef_exchanges_public_st100']:,}` / `{d3['ef_exchanges_public_st100'] + d3['ef_exchanges_private_st0']:,}`（{_percent(reuse)}）。
+  - 按标识与版本去重，公共基本流有 {d3['ef_unique_public_st100']:,} 个版本，私有基本流有 {d3['ef_unique_private_st0']:,} 个版本。
 - **跨账号 `st=0` 重复重叠（全库服务视角事实，Issue `USLCI-C-003`）**：
   - 在全库其他账号 `st=0` 流池（`{cross.get('other_owner_st0_flow_pool_size', 0):,}` 条）中，USLCI 有 **`{cross.get('uslci_private_ef_overlapping_other_owners', 0)}`** 条私有基本流和 **`{cross.get('uslci_private_product_waste_overlapping_other_owners', 0)}`** 条私有产品/废物流与其他账号草稿存在同名/同 CAS 重叠（Top 重叠分布：`{json.dumps(cross.get('top_overlapping_owners', {}), ensure_ascii=False)}`），已纳入 T3 跨库公共池晋升候选。
 
@@ -314,20 +350,24 @@ def main() -> None:
   - 矩阵维度：`{m_met.get('process_count')}` × `{m_met.get('process_count')}`，`nnz = {m_met.get('a_nnz')}`
   - Hawkins-Simon 与自环：非法 QRef = **`{m_met.get('qref_invalid_count', 0)}`**, 非正对角线 = **`{m_met.get('m_non_positive_diagonal_count', 0)}`**（`min M_ii = {m_met.get('m_min_diagonal', 0):.4f}`）, 原始/路由硬自环 = **`{m_met.get('raw_self_loop_ge_one_total', 0)}`**（通过 A-P0-3 `1,273` 条供应方专属产品流将 `121` 个硬奇异自环彻底清零）
   - 强连通分量与 LU 求解：最大 SCC 谱半径 **`{m_met.get('max_scc_spectral_radius', 0):.4f}` < 1.0**；全量 **`{m_solve.get('sampled_solves', 0)} / {m_met.get('process_count', 0)}`** 单位需求 LU 求解 **`{m_solve.get('status')}`**（0 非有限值、0 负活动度违规）。
-- **剩余未连接上游桥接与 CUTOFF 需求清单（按决策记录建档，Issue `USLCI-C-001`）**：
-  - 分类汇总：`{json.dumps(disc_b, ensure_ascii=False)}`（共 `{d4['disconnected_unique_flows_count']}` 条唯一流、`{sum(disc_b.values())}` 条需求交换）。
-  - Top 15 剩余未连接流：
+- **未匹配同版本参考流的声明需求**（USLCI-C-001）涉及 {d4['disconnected_unique_flows_count']} 个流版本、{sum(disc_b.values())} 条交换。工作簿第 3 表逐条列出。
+  - 按来源分类 `{json.dumps(disc_b, ensure_ascii=False)}`。其中 cutoff、USFS、USEEIO 和 ecosystem_product 对应原始分类。unverified 表示来源待核，source_conflict 表示源交换与流原文不一致。
+  - 按可见范围统计 `{json.dumps(d4['demand_visibility'])}`，按数量符号统计 `{json.dumps(d4['demand_signs'])}`。另有 {d4['untyped_exchanges']} 条交换缺流类型或方向凭证，{len(d4['held_demands'])} 条仅涉及隔离参考端口。
+  - 统计产品输入和废物输出，保留零量及负量。Worker 还要合并同流、核对方向与供应端口。不能据此断言应增补供应或改变基本流类型。
+  - 以下展示交换数最多的 15 组。
 
-| 流 UUID 前缀 | 断链桶 | 流类型 | 消费端交换数 | 流规范名 |
-| --- | --- | --- | ---: | --- |
+| 流 UUID | 版本 | 来源 | 流类型 | 交换数 |
+| --- | --- | --- | --- | ---: |
 {disc_md}
 
 ### D5. 公共 LCIA 覆盖与 openLCA `09.0 + eLCI` 实算对标（混合口径：公共方法为全库服务事实，对标为 USLCI RLS 可见事实）
-- **公共 LCIA 方法覆盖（全库服务视角事实）**：公共 `st=100` 共 **`{d3['public_lcia_method_count']}`** 个方法（含完整 EF 3.1，**TRACI 2.1 = `{d3['public_traci_method_count']}`**）。USLCI 实时库任意方法命中的去重基本流为 **`{d3['ef_lcia_any_method_hit_unique']:,}`** 条，覆盖 **`{d3['ef_lcia_any_method_hit_exchange_pct']}%`** 基本流交换（`{d3['ef_lcia_any_method_hit_exchanges']:,}` 条）。
+- 公共 LCIA 方法共 {d3['public_lcia_method_count']} 个。按流标识、版本及方向匹配到方法项的基本流有 {d3['ef_lcia_any_method_hit_unique']:,} 个版本、{d3['ef_lcia_any_method_hit_exchanges']:,} 条交换，占 {_percent(d3['ef_lcia_any_method_hit_exchange_pct'])}。匹配包括零值项，未据此判断因子适用性。
 - Python 对快照执行离线求解，与本地 openLCA 选择的 {d5['benchmark_matched_processes']} 个匹配过程对标。各指标的有效分母如下。
-  - **Live DB `EF 3.1 Climate change` / openLCA `IPCC AR6-100`**：`n={ipcc_s.get('n')}`, `zeros={ipcc_s.get('zeros')}`, **`within_5pct = {ipcc_s.get('within_5pct')}%`**, `within_10pct = {ipcc_s.get('within_10pct')}%`, `within_25pct = {ipcc_s.get('within_25pct')}%`, `p10={ipcc_s.get('p10')}`, `p25={ipcc_s.get('p25')}`, **`median={ipcc_s.get('median')}`**, `p75={ipcc_s.get('p75')}`, `p90={ipcc_s.get('p90')}`
-  - **Live DB `EF 3.1 Climate change` / openLCA `TRACI 2.1 Global warming`**：`n={traci_s.get('n')}`, `median={traci_s.get('median')}`, `within_5pct = {traci_s.get('within_5pct')}%`, `within_10pct = {traci_s.get('within_10pct')}%`（差异来自 AR4 vs AR6 的 CH₄/N₂O GWP 系数差异）
-  - **Live DB `CO₂` 空气排放总量 / openLCA `CO₂` 总量**：`n={co2_s.get('n')}`, **`within_5pct = {co2_s.get('within_5pct')}%`**, `within_10pct = {co2_s.get('within_10pct')}%`, **`median={co2_s.get('median')}`**, `p25={co2_s.get('p25')}`, `p75={co2_s.get('p75')}`
+- openLCA 共 {d5['benchmark_rows']} 条对照。按方法记录比较状态 `{json.dumps(d5['comparison_counts'])}`。
+- zero 表示明确的零基准，sparse_unlisted 表示稀疏清单未列出该项。below_threshold 表示基准绝对值不超过 10⁻¹²。三类均不计入比值分母。有效分母按各指标分别统计。
+  - EF 3.1 气候变化与 IPCC AR6-100 对比，{_ratio_text(ipcc_s)}
+  - EF 3.1 气候变化与 TRACI 2.1 全球变暖对比，{_ratio_text(traci_s)}
+  - 空气二氧化碳排放量对比，{_ratio_text(co2_s)}
 - 各方法超过 10% 的偏差数为 {json.dumps(d5.get('gt_10pct_outliers_by_method', {'ipcc_ar6_100': d5['gt_10pct_outliers_count']}))}。下表仅展示 IPCC AR6-100 对标的部分偏差，原因需逐项核验。
 
 | 过程 UUID 前缀 | 过程名 | Live DB EF 3.1 | openLCA IPCC AR6-100 | 比值 (IPCC) | 比值 (CO₂) |
@@ -391,13 +431,13 @@ def main() -> None:
         ["D2 卫生", "1900-01-01 哨兵时间戳数", 2556, d2["sentinel_1900_timestamp_count"], "USLCI RLS-visible", "OBSERVED"],
         ["D2 卫生", "tidasimport:* 内部追踪泄漏数", 2103, d2["tidasimport_tag_leak_count"], "USLCI RLS-visible", "OBSERVED"],
         ["D2 卫生", "raw UUID shortDescription 数", 125, d2["raw_uuid_short_description_count"], "USLCI RLS-visible", "OBSERVED"],
-        ["D3 复用", "基本流交换公共 st=100 复用率", 0.892, round(d3["ef_exchange_public_reuse_pct"] / 100.0, 4), "USLCI RLS-visible", "OBSERVED"],
+        ["D3 复用", "基本流交换公共 st=100 复用率", 0.892, None if reuse is None else round(reuse / 100.0, 4), "USLCI RLS-visible", "NO_DATA" if reuse is None else "OBSERVED"],
         ["D4 矩阵", "硬奇异自环数 (ratio >= 1.0)", 4, m_met.get("raw_self_loop_ge_one_total", 0), "USLCI RLS-visible", "OBSERVED"],
         ["D4 矩阵", "最大 SCC 谱半径", 0.9982, round(float(m_met.get("max_scc_spectral_radius", 0.0)), 4), "USLCI RLS-visible", "OBSERVED"],
         ["D4 矩阵", "全量 LU 单位求解通过数", 0, m_solve.get("sampled_solves", 0), "USLCI RLS-visible", "OBSERVED"],
-        ["D5 对标", "GWP ±5% 吻合率 (vs IPCC AR6-100)", 0.0106, round(float(ipcc_s.get("within_5pct", 0.0)) / 100.0, 4), "USLCI RLS-visible", "SAMPLE"],
-        ["D5 对标", "GWP 中位比值 (Live DB / openLCA)", 0.0347, float(ipcc_s.get("median", 0.0)), "USLCI RLS-visible", "SAMPLE"],
-        ["D5 对标", "CO2 空气排放 ±5% 吻合率", 0.0, round(float(co2_s.get("within_5pct", 0.0)) / 100.0, 4), "USLCI RLS-visible", "SAMPLE"],
+        ["D5 对标", "GWP ±5% 吻合率 (vs IPCC AR6-100)", 0.0106, round(ipcc_s["within_5pct"] / 100.0, 4) if ipcc_s["n"] else None, "USLCI RLS-visible", "SAMPLE"],
+        ["D5 对标", "GWP 中位比值 (Live DB / openLCA)", 0.0347, ipcc_s.get("median"), "USLCI RLS-visible", "SAMPLE"],
+        ["D5 对标", "CO2 空气排放 ±5% 吻合率", 0.0, round(co2_s["within_5pct"] / 100.0, 4) if co2_s["n"] else None, "USLCI RLS-visible", "SAMPLE"],
         ["D7 闭包", "全库未解析引用断链数", 142, d7["unresolved_reference_count"], "USLCI RLS-visible", "OBSERVED"],
         ["D8 回读", "120 行分层位级回读偏差数", 0, (b7.get("readback_120") or {}).get("diffs_count", 0), "USLCI RLS-visible", "OBSERVED"],
         ["D9 治理", "受保护 st=100 资产完好数 (应为 3)", 3, 3 if b7.get("protected_st100_intact") else 0, "USLCI RLS-visible", "OBSERVED"],
@@ -416,14 +456,12 @@ def main() -> None:
 
     # Sheet 2: OpenLCA 09.0 Parity Detail
     ws2 = wb.create_sheet("02_openLCA实算对标明细")
-    parity_csv_path = Path(d5["parity_csv"])
-    if parity_csv_path.is_file():
-        with parity_csv_path.open("r", encoding="utf-8") as fh:
-            reader = list(csv.reader(fh))
+    if benchmark_rows:
+        reader = benchmark_rows
         for r_idx, row in enumerate(reader, 1):
             parsed_row = []
             for c_idx, val in enumerate(row):
-                if r_idx > 1 and c_idx >= 3 and c_idx != 5 and val != "":
+                if r_idx > 1 and 3 <= c_idx <= 13 and c_idx != 5 and val != "":
                     try:
                         parsed_row.append(float(val))
                     except ValueError:
@@ -431,6 +469,9 @@ def main() -> None:
                 else:
                     parsed_row.append(val)
             ws2.append(parsed_row)
+            for cell in ws2[r_idx]:
+                if isinstance(cell.value, str):
+                    cell.data_type = "s"
         last_r = len(reader)
         if last_r > 1:
             ws2.append([
@@ -440,28 +481,21 @@ def main() -> None:
                 "",
                 "",
                 "",
-                f"=AVERAGE(G2:G{last_r})",
-                f"=AVERAGE(H2:H{last_r})",
-                f"=AVERAGE(I2:I{last_r})",
-                f"=MEDIAN(J2:J{last_r})",
-                f"=MEDIAN(K2:K{last_r})",
-                f"=AVERAGE(L2:L{last_r})",
-                f"=AVERAGE(M2:M{last_r})",
-                f"=MEDIAN(N2:N{last_r})",
+                f'=IF(COUNT(G2:G{last_r})=0,"",AVERAGE(G2:G{last_r}))',
+                f'=IF(COUNT(H2:H{last_r})=0,"",AVERAGE(H2:H{last_r}))',
+                f'=IF(COUNT(I2:I{last_r})=0,"",AVERAGE(I2:I{last_r}))',
+                f'=IF(COUNT(J2:J{last_r})=0,"",MEDIAN(J2:J{last_r}))',
+                f'=IF(COUNT(K2:K{last_r})=0,"",MEDIAN(K2:K{last_r}))',
+                f'=IF(COUNT(L2:L{last_r})=0,"",AVERAGE(L2:L{last_r}))',
+                f'=IF(COUNT(M2:M{last_r})=0,"",AVERAGE(M2:M{last_r}))',
+                f'=IF(COUNT(N2:N{last_r})=0,"",MEDIAN(N2:N{last_r}))',
             ])
             ws2.cell(row=last_r + 1, column=10).number_format = "0.0000"
             ws2.cell(row=last_r + 1, column=11).number_format = "0.0000"
             ws2.cell(row=last_r + 1, column=14).number_format = "0.0000"
     style_sheet(ws2)
 
-    # Sheet 3: Disconnected Bridges & Cutoffs
-    ws3 = wb.create_sheet("03_剩余断链与CUTOFF清单")
-    ws3.append(["Flow UUID", "断链分类", "流类型", "消费端交换数", "流规范名"])
-    for f in d4.get("top_disconnected_flows") or []:
-        ws3.append([f["flow_id"], f["bucket"], f["flow_type"], int(f["consumer_exchanges"]), f["name"]])
-    if ws3.max_row > 1:
-        ws3.append(["TOP25_SUM", "", "", f"=SUM(D2:D{ws3.max_row})", ""])
-    style_sheet(ws3, {1: 38, 2: 26, 3: 16, 4: 16, 5: 60})
+    demand_sheet(wb, d4)
 
     # Sheet 4: Issue Ledger
     ws4 = wb.create_sheet("04_问题台账_IssueLedger")

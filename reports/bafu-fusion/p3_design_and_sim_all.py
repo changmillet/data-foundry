@@ -82,6 +82,7 @@ for p in (str(SCRIPT_DIR), str(REPORTS_DIR), str(CONSOLE_ROOT / "workflows/datab
     if p not in sys.path:
         sys.path.insert(0, p)
 
+from benchmark_table import load_benchmark
 from _fusion_lib import ef_guards, parity, verify  # noqa: E402
 
 try:
@@ -2333,10 +2334,7 @@ def main(argv: list[str] | None = None) -> int:
     #   h_m[j] = impact per 1 MJ
     #   h_m[j] * 3.6 = impact per 3.6 MJ = impact per 1 kWh (exact apples-to-apples with BAFU 2025 benchmark!)
     print("[SIM-ALL] 5/5 Comparing all 16 EF 3.1 categories vs official BAFU 2025 V2 benchmark (apples-to-apples per QRef)...")
-    bench_rows: dict[str, dict[str, Any]] = {}
-    with (WS_OUT / "benchmark-bafu2025-lcia.csv").open(encoding="utf-8") as fh:
-        for row in csv.DictReader(fh):
-            bench_rows[row["process_uuid"].lower()] = row
+    bench_rows, _ = load_benchmark(WS_OUT)
 
     sim_all_ef31_summary: dict[str, Any] = {}
     cc_ratios_by_unit: dict[str, list[float]] = defaultdict(list)

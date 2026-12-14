@@ -35,6 +35,8 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import _db  # noqa: E402
+import zh_review  # noqa: E402
+import zh_flow_evidence as evidence  # noqa: E402
 import zh_p2_translate_full_context as tfc  # noqa: E402
 
 
@@ -48,33 +50,25 @@ def lang_pair(node: Any) -> dict[str, str]:
     return {"en": lm.get("en") or lm.get("fr") or "", "zh": lm.get("zh", "")}
 
 
-def main() -> int:
-    t0 = time.monotonic()
-    zh_dir = _db.resolve_workspace_dir() / "zh_localization"
-    asm_dir = zh_dir / "assembled"
-    qa_dir = zh_dir / "qa"
-    qa_dir.mkdir(parents=True, exist_ok=True)
-
+def sample_cards(asm_dir: Path) -> list[dict[str, Any]]:
     rng = random.Random(20261205)
     procs = load_gz(asm_dir / "processes_zh.jsonl.gz")
     flows = load_gz(asm_dir / "flows_zh.jsonl.gz")
     sources = load_gz(asm_dir / "sources_zh.jsonl.gz")
     fps = load_gz(asm_dir / "flowproperties_zh.jsonl.gz")
     ugs = load_gz(asm_dir / "unitgroups_zh.jsonl.gz")
-    flow_by_id = {r["id"]: r for r in flows}
+    flow_by_key = evidence.index_flows(flows)
 
     # Stratified sample 70 processes across top-level ISIC sectors
     by_sector: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    paired_fids: set[str] = set()
+    paired_keys: set[evidence.Key] = set()
     for pr in procs:
         body = pr["json_ordered"]["processDataSet"]
         dsi = body["processInformation"]["dataSetInformation"]
         cls = tfc.as_list(((dsi.get("classificationInformation") or {}).get("common:classification") or {}).get("common:class"))
         sec = str(cls[0].get("#text") if cls and isinstance(cls[0], dict) else "Other")
         by_sector[sec].append(pr)
-        rfid = tfc.extract_process_ref_flow_id(pr)
-        if rfid:
-            paired_fids.add(rfid)
+        paired_keys.add(evidence.reference_flow(pr))
 
     sampled_procs: list[dict[str, Any]] = []
     sectors = sorted(by_sector.keys())
@@ -96,9 +90,9 @@ def main() -> int:
         pi = body["processInformation"]
         dsi = pi["dataSetInformation"]
         nm = dsi["name"]
-        rfid = tfc.extract_process_ref_flow_id(pr)
-        fr = flow_by_id.get(rfid)
-        f_bn = lang_pair(fr["json_ordered"]["flowDataSet"]["flowInformation"]["dataSetInformation"]["name"]["baseName"]) if fr else {}
+        ref = evidence.reference_flow(pr)
+        fr = flow_by_key[ref]
+        f_bn = lang_pair(fr["json_ordered"]["flowDataSet"]["flowInformation"]["dataSetInformation"]["name"]["baseName"])
         exs = tfc.as_list((body.get("exchanges") or {}).get("exchange"))
         ex_sample = None
         for ex in exs:
@@ -111,11 +105,12 @@ def main() -> int:
         cards.append(
             {
                 "kind": "process",
-                "id": pr["id"],
+                "id": pr["id"], "version": pr["version"],
                 "de_synonym": tfc.lang_map(dsi.get("common:synonyms")).get("de", ""),
                 "p_baseName": lang_pair(nm.get("baseName")),
                 "p_tsr": lang_pair(nm.get("treatmentStandardsRoutes")),
                 "p_mlt": lang_pair(nm.get("mixAndLocationTypes")),
+                "reference_flow": {"id": ref[0], "version": ref[1]},
                 "f_baseName": f_bn,
                 "functionalUnit": lang_pair(pi["quantitativeReference"].get("functionalUnitOrOther")),
                 "generalComment_excerpt": {k: (v[:700] + " [仅展示前700字摘要]" if len(v) > 700 else v) for k, v in lang_pair(dsi.get("common:generalComment")).items()},
@@ -125,10 +120,10 @@ def main() -> int:
 
     unpaired_efs = [
         f for f in flows
-        if f["id"] not in paired_fids
+        if (f["id"], f["version"]) not in paired_keys
         and ((f["json_ordered"]["flowDataSet"].get("modellingAndValidation") or {}).get("LCIMethod") or {}).get("typeOfDataSet") == "Elementary flow"
     ]
-    unpaired_pfs = [f for f in flows if f["id"] not in paired_fids and f not in unpaired_efs]
+    unpaired_pfs = [f for f in flows if (f["id"], f["version"]) not in paired_keys and f not in unpaired_efs]
     rng.shuffle(unpaired_efs)
     rng.shuffle(unpaired_pfs)
     for f in unpaired_efs[:10] + unpaired_pfs[:5]:
@@ -136,7 +131,7 @@ def main() -> int:
         cards.append(
             {
                 "kind": "standalone_flow",
-                "id": f["id"],
+                "id": f["id"], "version": f["version"],
                 "cas": str(dsi.get("CASNumber") or ""),
                 "baseName": lang_pair(dsi["name"]["baseName"]),
                 "tsr": lang_pair(dsi["name"]["treatmentStandardsRoutes"]),
@@ -151,7 +146,7 @@ def main() -> int:
         cards.append(
             {
                 "kind": "source",
-                "id": s["id"],
+                "id": s["id"], "version": s["version"],
                 "shortName": lang_pair(dsi.get("common:shortName")),
                 "desc_excerpt": {k: (v[:600] + " [仅展示前600字摘要]" if len(v) > 600 else v) for k, v in lang_pair(dsi.get("sourceDescriptionOrComment")).items()},
             }
@@ -159,11 +154,25 @@ def main() -> int:
 
     for fp in fps[:3]:
         dsi = fp["json_ordered"]["flowPropertyDataSet"]["flowPropertiesInformation"]["dataSetInformation"]
-        cards.append({"kind": "flowproperty", "id": fp["id"], "name": lang_pair(dsi.get("common:name"))})
+        cards.append({"kind": "flowproperty", "id": fp["id"], "version": fp["version"], "name": lang_pair(dsi.get("common:name"))})
     for ug in ugs[:2]:
         dsi = ug["json_ordered"]["unitGroupDataSet"]["unitGroupInformation"]["dataSetInformation"]
-        cards.append({"kind": "unitgroup", "id": ug["id"], "name": lang_pair(dsi.get("common:name"))})
+        cards.append({"kind": "unitgroup", "id": ug["id"], "version": ug["version"], "name": lang_pair(dsi.get("common:name"))})
 
+    return cards
+
+
+def main() -> int:
+    t0 = time.monotonic()
+    zh_dir = _db.resolve_workspace_dir() / "zh_localization"
+    asm_dir = zh_dir / "assembled"
+    qa_dir = zh_dir / "qa"
+    qa_dir.mkdir(parents=True, exist_ok=True)
+
+    assembly = zh_review.assembly_digest(asm_dir)
+    cards = sample_cards(asm_dir)
+    if len(cards) != 100 or len({zh_review.identity(c) for c in cards}) != len(cards):
+        raise ValueError("Expected 100 distinct versioned review cards")
     batches = [cards[i : i + 10] for i in range(0, len(cards), 10)]
     reviews: list[dict[str, Any]] = []
 
@@ -175,14 +184,14 @@ def main() -> int:
             "2. 化学、能源、工程、环保专业术语是否准确符合国标/LCA惯例（accuracy_score: 1-5，5=完全准确）；\n"
             "3. 过程名称与配对参考流名称是否术语一致、无明显漏译或错译（verdict: 'PASS' | 'MINOR_POLISH' | 'DEFECT'）；注意标注 '[仅展示前...字摘要]' 的字段是抽审卡片截断展示而非真实译文截断，切勿将摘要截断判为 DEFECT；\n"
             "4. 若为 MINOR_POLISH 或 DEFECT，给出简明具体修改建议（note）。\n"
-            "仅输出合法 JSON：{\"reviews\": [{\"id\": \"...\", \"kind\": \"...\", \"naturalness\": 5, \"accuracy\": 5, \"verdict\": \"PASS\", \"note\": \"\"}]}\n\n"
+            "仅输出合法 JSON：{\"reviews\": [{\"id\": \"...\", \"kind\": \"...\", \"version\": \"...\", \"naturalness\": 5, \"accuracy\": 5, \"verdict\": \"PASS\", \"note\": \"\"}]}\n\n"
             "待审阅记录：\n" + json.dumps(batch, ensure_ascii=False)
         )
         obj, eng = tfc.call_llm_json(prompt, engine="codex_low", timeout_s=240)
         out = obj.get("reviews") or []
+        zh_review.check_replies(batch, out)
         for r in out:
-            if isinstance(r, dict):
-                r["reviewer_engine"] = eng
+            r["reviewer_engine"] = eng
         return out
 
     with ThreadPoolExecutor(max_workers=5) as ex:
@@ -190,38 +199,21 @@ def main() -> int:
         for fut in as_completed(futs):
             reviews.extend(fut.result())
 
-    n_tot = len(reviews)
-    verdicts: dict[str, int] = defaultdict(int)
-    nat_scores = []
-    acc_scores = []
-    defects = []
-    for r in reviews:
-        v = str(r.get("verdict") or "UNKNOWN")
-        verdicts[v] += 1
-        if isinstance(r.get("naturalness"), (int, float)):
-            nat_scores.append(float(r["naturalness"]))
-        if isinstance(r.get("accuracy"), (int, float)):
-            acc_scores.append(float(r["accuracy"]))
-        if v == "DEFECT":
-            defects.append(r)
-
+    if assembly != zh_review.assembly_digest(asm_dir):
+        raise ValueError("Localized assembly changed during review")
+    reviews.sort(key=zh_review.identity)
     report = {
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
-        "sample_size": len(cards),
-        "reviewed_count": n_tot,
-        "verdict_counts": dict(verdicts),
-        "avg_naturalness_1_to_5": round(sum(nat_scores) / max(1, len(nat_scores)), 3),
-        "avg_accuracy_1_to_5": round(sum(acc_scores) / max(1, len(acc_scores)), 3),
-        "defect_count": len(defects),
-        "defects": defects,
+        **zh_review.summarize(cards, reviews, assembly),
+        "defects": [r for r in reviews if r["verdict"] == "DEFECT"],
         "reviews": reviews,
         "elapsed_s": round(time.monotonic() - t0, 1),
     }
     _db.write_json_atomic(qa_dir / "p3b_semantic_qa_100.json", report)
     print(
-        f"[P3B Semantic QA] reviewed={n_tot}/{len(cards)} | verdicts={dict(verdicts)} | "
+        f"[P3B Semantic QA] reviewed={len(reviews)}/{len(cards)} | verdicts={report['verdict_counts']} | "
         f"avg_naturalness={report['avg_naturalness_1_to_5']}/5 | avg_accuracy={report['avg_accuracy_1_to_5']}/5 | "
-        f"defects={len(defects)} in {report['elapsed_s']}s",
+        f"defects={report['defect_count']} in {report['elapsed_s']}s",
         flush=True,
     )
     return 0

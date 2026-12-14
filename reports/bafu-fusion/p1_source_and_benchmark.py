@@ -62,11 +62,6 @@ def norm_text(s: Any) -> str:
     return re.sub(r"\s+", " ", str(s)).strip().lower()
 
 
-def norm_unit(u: Any) -> str:
-    s = norm_text(u)
-    return {"unit": "unit", "p": "p", "items": "p", "kg": "kg"}.get(s, s)
-
-
 def parse_2026_source_zip(out_gz: Path) -> dict[str, Any]:
     t0 = time.monotonic()
     total_procs = 0
@@ -204,18 +199,11 @@ def load_2025_xml_catalog() -> dict[str, dict[str, str]]:
             if not m:
                 continue
             uid = m.group(1).lower()
-            root = ET.fromstring(zf.read(info.filename))
-            rf = root.find(".//processInformation/referenceFunction")
-            geo = root.find(".//processInformation/geography")
-            catalog[uid] = {
-                "uuid": uid,
-                "name": (rf.attrib.get("name") or "") if rf is not None else "",
-                "local_name": (rf.attrib.get("localName") or "") if rf is not None else "",
-                "unit": (rf.attrib.get("unit") or "") if rf is not None else "",
-                "category": (rf.attrib.get("category") or "") if rf is not None else "",
-                "sub_category": (rf.attrib.get("subCategory") or "") if rf is not None else "",
-                "location": (geo.attrib.get("location") or "") if geo is not None else "",
-            }
+            if uid in catalog:
+                raise ValueError(f"Duplicate ecoSpold process UUID {uid}")
+            raw = zf.read(info)
+            catalog[uid] = reference_identity(ET.fromstring(raw))
+            catalog[uid]["sha256"] = hashlib.sha256(raw).hexdigest()
     return catalog
 
 
@@ -238,7 +226,12 @@ def load_2025_to_2026_change_flags() -> tuple[set[str], dict[str, dict[str, Any]
                 u = (row.get("process_uuid") or "").strip().lower()
                 if not u:
                     continue
+                if u in flags:
+                    raise ValueError(f"Duplicate process change identity {u}")
                 flags[u] = {
+                    "source_member_new": row.get("source_member_new", ""),
+                    "raw_sha256_old": row.get("raw_sha256_old", ""),
+                    "raw_sha256_new": row.get("raw_sha256_new", ""),
                     "structure_changed": row.get("structure_changed", "").lower() == "true",
                     "exchange_added": int(row.get("exchange_added") or 0),
                     "exchange_removed": int(row.get("exchange_removed") or 0),
@@ -277,37 +270,141 @@ def load_2025_to_2026_change_flags() -> tuple[set[str], dict[str, dict[str, Any]
     return added_uuids, flags
 
 
+# These pairs identify workbook column labels in the 2025 export. They do
+# not define physical conversion factors or authorize a unit substitution.
+EXPORT_UNITS = {("Nm3", "m3"), ("personkm", "pkm"), ("unit", "p"), ("a", "y"), ("hr", "h")}
+
+
+def reference_identity(root: ET.Element) -> dict[str, str]:
+    dataset = root.find("dataset")
+    if dataset is None:
+        raise ValueError("Missing ecoSpold dataset")
+    rf = dataset.find(".//processInformation/referenceFunction")
+    geo = dataset.find(".//processInformation/geography")
+    if rf is None or geo is None:
+        raise ValueError("Missing reference function or geography")
+    number = dataset.get("number", "")
+    refs = [e for e in dataset.iter("exchange") if e.findtext("outputGroup") == "0"]
+    consistent = (
+        number.isdigit()
+        and len(refs) == 1
+        and refs[0].get("number") == number
+        and refs[0].get("location") == geo.get("location")
+        and all(refs[0].get(key) == rf.get(key) for key in ("name", "unit"))
+    )
+    return {
+        "name": rf.get("name", ""),
+        "unit": rf.get("unit", "").strip(),
+        "category": rf.get("category", ""),
+        "sub_category": rf.get("subCategory", ""),
+        "location": geo.get("location", ""),
+        "reference_number": number if consistent else "",
+    }
+
+
+def marker_candidates(product: str) -> tuple[list[str], str, str]:
+    """Only a final uppercase U and an optional repeated region are removable."""
+    if not product.endswith(" U") or product.endswith(" U U"):
+        return [], "", ""
+    stem = product[:-2].strip()
+    region = re.fullmatch(r"(.+?) \{([A-Z]{2,3})\} - \2", stem)
+    if region:
+        name, loc = region.groups()
+        return [stem, f"{name} {{{loc}}} U - {loc}"], name, loc
+    if stem and "{" not in stem and "}" not in stem and " - " not in stem:
+        return [stem], stem, "GLO"
+    return [], "", ""
+
+
+def confirm_marker(
+    uid: str, old: dict[str, str], change: dict[str, Any], archive: zipfile.ZipFile,
+    name: str, location: str,
+) -> bool:
+    # A suffix alone is weak evidence. Require both releases and their
+    # quantitative reference exchanges to corroborate the identity.
+    member = change.get("source_member_new", "")
+    match = UUID_RE.search(member)
+    if not (
+        match and match[1].lower() == uid and old["reference_number"]
+        and old["location"] == location and change.get("raw_sha256_old") == old["sha256"]
+    ):
+        return False
+    try:
+        raw = archive.read(member)
+    except KeyError:
+        return False
+    if hashlib.sha256(raw).hexdigest() != change.get("raw_sha256_new"):
+        return False
+    new = reference_identity(ET.fromstring(raw))
+    return norm_text(new["name"]) == norm_text(name) and all(
+        old[key] == new[key] for key in ("reference_number", "location", "unit", "category", "sub_category")
+    )
+
+
+def match_rows(
+    catalog: dict[str, dict[str, str]],
+    changes: dict[str, dict[str, Any]],
+    rows: list[tuple[int, list[Any]]],
+    archive: zipfile.ZipFile,
+):
+    """Resolve the entire sheet before assigning an identity to any row."""
+    names = defaultdict(list)
+    for uid, rec in catalog.items():
+        names[norm_text(rec["name"])].append(uid)
+
+    proposals = []
+    claims = defaultdict(list)
+    for ridx, row in rows:
+        product, unit, category, *parts = (str(v or "").strip() for v in row[:7])
+        sub = [norm_text(p) for p in parts if p]
+        candidates = defaultdict(list)
+        if product and unit and category and sub:
+            for uid in names.get(norm_text(product), []):
+                rec = catalog[uid]
+                if norm_text(rec["category"]) != norm_text(category):
+                    continue
+                original = norm_text(rec["sub_category"]).split("\\")
+                if sub == original and rec["unit"] == unit:
+                    candidates[0, "exact_name_unit_cat_subcat"].append(uid)
+                elif sub == original and (rec["unit"], unit) in EXPORT_UNITS:
+                    candidates[1, "export_unit_label"].append(uid)
+                elif sub == original + [original[-1]] and rec["unit"] == unit:
+                    candidates[1, "repeated_subcategory"].append(uid)
+            if not names.get(norm_text(product)):
+                variants, name, location = marker_candidates(product)
+                for variant in variants:
+                    for uid in names.get(norm_text(variant), []):
+                        rec = catalog[uid]
+                        if (rec["unit"] == unit and norm_text(rec["category"]) == norm_text(category)
+                                and norm_text(rec["sub_category"]).split("\\") == sub
+                                and confirm_marker(uid, rec, changes.get(uid, {}), archive, name, location)):
+                            candidates[2, "verified_export_marker"].append(uid)
+
+        if not candidates:
+            proposals.append(("", "unmatched", 0))
+            continue
+        rank = min(tier for tier, _ in candidates)
+        hits = [(uid, method) for (tier, method), group in candidates.items() if tier == rank for uid in group]
+        if len(hits) != 1:
+            proposals.append(("", "ambiguous_source", len(hits)))
+            continue
+        uid, method = hits[0]
+        claims[uid].append((rank, ridx))
+        proposals.append((uid, method, 1))
+
+    for (ridx, row), (uid, method, count) in zip(rows, proposals, strict=True):
+        if uid and len(claims[uid]) > 1:
+            best = min(rank for rank, _ in claims[uid])
+            preferred = [i for rank, i in claims[uid] if rank == best]
+            if preferred != [ridx]:
+                uid, method, count = "", "ambiguous_workbook", len(claims[uid])
+        yield ridx, row, uid, method, count
+
+
 def build_benchmark_table(out_csv: Path, report_json: Path) -> dict[str, Any]:
     t0 = time.monotonic()
     cat25 = load_2025_xml_catalog()
     added_2026, change_flags = load_2025_to_2026_change_flags()
-
-    # Build multi-tier lookup indexes from 2025 XML catalog
-    idx_exact_full: dict[tuple[str, str, str, str], list[str]] = defaultdict(list)
-    idx_name_unit_cat: dict[tuple[str, str, str], list[str]] = defaultdict(list)
-    idx_name_unit: dict[tuple[str, str], list[str]] = defaultdict(list)
-    idx_name_only: dict[str, list[str]] = defaultdict(list)
-    # Also variant where "{LOC}" suffix is ensured or stripped
-    idx_name_loc_unit: dict[tuple[str, str, str], list[str]] = defaultdict(list)
-
-    def strip_loc_suffix(n: str) -> str:
-        return re.sub(r"\s*\{[^}]+\}\s*$", "", n).strip()
-
-    def extract_loc_suffix(n: str) -> str:
-        m = re.search(r"\{([^}]+)\}\s*$", n)
-        return m.group(1).strip().lower() if m else ""
-
-    for uid, rec in cat25.items():
-        n = norm_text(rec["name"])
-        u = norm_unit(rec["unit"])
-        c = norm_text(rec["category"])
-        sc = norm_text(rec["sub_category"])
-        loc = norm_text(rec["location"])
-        idx_exact_full[(n, u, c, sc)].append(uid)
-        idx_name_unit_cat[(n, u, c)].append(uid)
-        idx_name_unit[(n, u)].append(uid)
-        idx_name_only[n].append(uid)
-        idx_name_loc_unit[(norm_text(strip_loc_suffix(rec["name"])), loc, u)].append(uid)
 
     with zipfile.ZipFile(ZIP_2025) as zf:
         xlsx_bytes = zf.read(LCIA_XLSX_MEMBER)
@@ -331,6 +428,7 @@ def build_benchmark_table(out_csv: Path, report_json: Path) -> dict[str, Any]:
             col_names.append(f"{cur_group} | {sub_s}" if cur_group else sub_s)
 
     used_uids: set[str] = set()
+    geography_conflicts: list[int] = []
     match_stats: Counter[str] = Counter()
     unmatched_samples: list[dict[str, Any]] = []
     ambiguous_samples: list[dict[str, Any]] = []
@@ -348,78 +446,37 @@ def build_benchmark_table(out_csv: Path, report_json: Path) -> dict[str, Any]:
     total_rows = 0
     matched_rows = 0
 
+    try:
+        rows = [(i, list(row)) for i, row in enumerate(it, start=3)
+                if any(v is not None and str(v).strip() for v in row[:7])]
+    finally:
+        wb.close()
     tmp_csv = out_csv.with_suffix(".csv.tmp")
-    with tmp_csv.open("w", encoding="utf-8", newline="") as fh:
+    with zipfile.ZipFile(ZIP_2026) as archive, tmp_csv.open("w", encoding="utf-8", newline="") as fh:
         writer = csv.writer(fh)
         writer.writerow(out_fields)
-
-        for ridx, raw_row in enumerate(it, start=3):
-            row = list(raw_row)
-            if not any(v is not None and str(v).strip() != "" for v in row[:7]):
-                continue
+        for ridx, row, uid, method, amb in match_rows(cat25, change_flags, rows, archive):
             total_rows += 1
-            prod = str(row[0] or "").strip()
-            unit = str(row[1] or "").strip()
-            cat = str(row[2] or "").strip()
-            sub1 = str(row[3] or "").strip()
-            sub2 = str(row[4] or "").strip()
-            sub3 = str(row[5] or "").strip()
-            sub4 = str(row[6] or "").strip()
-            # Reconstruct ecoSpold subCategory from sub1..sub4 joined by '\'
-            sub_parts = [s for s in (sub1, sub2, sub3, sub4) if s]
-            sub_joined = "\\".join(sub_parts)
-
-            np_ = norm_text(prod)
-            nu = norm_unit(unit)
-            nc = norm_text(cat)
-            nsc = norm_text(sub_joined)
-            n_base = norm_text(strip_loc_suffix(prod))
-            n_loc = extract_loc_suffix(prod)
-
-            def pick(cands: list[str], method: str) -> tuple[str, str, int]:
-                if not cands:
-                    return "", "", 0
-                if len(cands) == 1:
-                    return cands[0], method, 1
-                # Prefer unused candidate
-                unused = [u for u in cands if u not in used_uids]
-                if len(unused) == 1:
-                    return unused[0], method + "_dedup_unused", len(cands)
-                # Disambiguate by sub_category prefix if available
-                if sub1:
-                    s1 = norm_text(sub1)
-                    by_sub = [u for u in (unused or cands) if norm_text(cat25[u]["sub_category"]).startswith(s1)]
-                    if len(by_sub) == 1:
-                        return by_sub[0], method + "_sub1", len(cands)
-                # Deterministic tie-break only if identical metadata, flag ambiguity
-                return (unused[0] if unused else cands[0]), method + "_ambiguous", len(cands)
-
-            uid, method, amb = pick(idx_exact_full.get((np_, nu, nc, nsc), []), "exact_name_unit_cat_subcat")
-            if not uid:
-                uid, method, amb = pick(idx_name_unit_cat.get((np_, nu, nc), []), "exact_name_unit_cat")
-            if not uid:
-                uid, method, amb = pick(idx_name_unit.get((np_, nu), []), "exact_name_unit")
-            if not uid and n_loc:
-                uid, method, amb = pick(idx_name_loc_unit.get((n_base, n_loc, nu), []), "base_loc_unit")
-            if not uid:
-                uid, method, amb = pick(idx_name_only.get(np_, []), "exact_name_only")
-
+            match_stats[method] += 1
             if uid:
                 matched_rows += 1
                 used_uids.add(uid)
-                match_stats[method] += 1
-                if "ambiguous" in method and len(ambiguous_samples) < 20:
-                    ambiguous_samples.append(
-                        {"xlsx_row": ridx, "product": prod, "unit": unit, "cat": cat, "sub": sub_joined, "picked_uuid": uid, "cand_count": amb}
-                    )
+                # Keep the explicit workbook/XML identity and surface source
+                # geography disagreement separately for scientific review.
+                token = re.search(r"\{([^{}]+)\}\s*$", cat25[uid]["name"])
+                if token and norm_text(token[1]) != norm_text(cat25[uid]["location"]):
+                    geography_conflicts.append(ridx)
             else:
-                match_stats["unmatched"] += 1
+                sample = {"xlsx_row": ridx, "product": row[0], "unit": row[1], "cat": row[2],
+                          "sub": "\\".join(str(v) for v in row[3:7] if v)}
                 if len(unmatched_samples) < 30:
-                    unmatched_samples.append(
-                        {"xlsx_row": ridx, "product": prod, "unit": unit, "cat": cat, "sub": sub_joined}
-                    )
+                    unmatched_samples.append(sample)
+                if amb > 1 and len(ambiguous_samples) < 20:
+                    ambiguous_samples.append({**sample, "cand_count": amb, "reason": method})
 
             cf = change_flags.get(uid, {})
+            if uid and not cf:
+                raise ValueError(f"Missing source change evidence for {uid}")
             substantive = bool(cf.get("review_required") or cf.get("has_amount_or_unit_change"))
             amt_unit_chg = bool(cf.get("has_amount_or_unit_change"))
             unit_chg = bool(uid and cf and cf.get("unit_old") != cf.get("unit_new"))
@@ -429,6 +486,8 @@ def build_benchmark_table(out_csv: Path, report_json: Path) -> dict[str, Any]:
                 + [("" if v is None else v) for v in row]
             )
 
+    if matched_rows != len(used_uids):
+        raise ValueError("Repeated benchmark identity")
     tmp_csv.replace(out_csv)
 
     match_rate = round((matched_rows / total_rows) * 100.0, 4) if total_rows else 0.0
@@ -443,6 +502,7 @@ def build_benchmark_table(out_csv: Path, report_json: Path) -> dict[str, Any]:
         "total_2026_added_processes": len(added_2026),
         "matched_rows": matched_rows,
         "unique_matched_uuids": len(used_uids),
+        "geography_label_conflict_rows": geography_conflicts,
         "unmatched_rows": total_rows - matched_rows,
         "match_rate_percent": match_rate,
         "match_method_breakdown": dict(match_stats),

@@ -25,7 +25,7 @@ which is 100% bit-for-bit verified against the live DB post-P6) and executes thr
 Outputs under `.foundry/workspaces/bafu-fusion-20261204/p3b_round2/`:
   - `round2_sim_all_verification.json` (full-graph Matrix + Dual Schema + Closure + 16/16 EF 3.1 vs Round-1)
   - `round2_mapping_summary.csv` (deterministic audit log of every remapped/reconnected flow & exchange count)
-  - `round2_precision_fusion_decisions.csv` (Console-validated human-approved manifest for P5B live execution)
+  - Separate pending Process and orphan Flow review inputs for Console. No execution.
 """
 
 from __future__ import annotations
@@ -34,7 +34,6 @@ import argparse
 import copy
 import csv
 import gzip
-import hashlib
 import json
 import math
 import os
@@ -64,6 +63,8 @@ for _p in (str(SCRIPT_DIR), str(REPORTS_DIR), str(CONSOLE_ROOT / "workflows" / "
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from benchmark_table import load_benchmark
+import decision_evidence as evidence
 from _fusion_lib import ef_guards, parity, verify  # noqa: E402
 import p3_design_and_sim_all as p3  # noqa: E402
 try:
@@ -651,6 +652,11 @@ def build_round2_state() -> dict[str, Any]:
     shadow_unit_scales: Counter[str] = Counter()
     r2_unmapped_exchanges: Counter[tuple[str, str, str, str]] = Counter()
 
+    # Keep compact before-images even though the simulation edits its local graph in place.
+    st["r2_preimages"] = {
+        pid: evidence.digest(row["json_ordered"]) for pid, row in cleaned_procs.items()
+    }
+
     # Transform exchanges across all 11,947 processes
     for pid, prow in cleaned_procs.items():
         pds = prow["json_ordered"]["processDataSet"]
@@ -946,8 +952,7 @@ def build_round2_state() -> dict[str, Any]:
 
     r2_retired_flows = sorted(priv_ef_ids - still_referenced_flows)
     r2_retained_priv_efs = sorted(priv_ef_ids & still_referenced_flows)
-    for fid in r2_retired_flows:
-        cleaned_flows.pop(fid, None)
+    st["r2_orphan_candidates"] = {fid: cleaned_flows.pop(fid) for fid in r2_retired_flows}
 
     print("\n=== ROUND-2 PRECISION FUSION SUMMARY ===")
     print(f"Processes touched in Round-2: {len(r2_proc_changes):,} / {len(cleaned_procs):,}")
@@ -1095,12 +1100,8 @@ def run_sim_all_and_export(
     r1_cc_units = r1_summary["sim_all_gates"]["climate_change_by_bench_unit"]
 
     src2026 = st["src2026"]
-    bench_rows: dict[str, dict[str, Any]] = {}
-    with (WS_DIR / "benchmark-bafu2025-lcia.csv").open("r", encoding="utf-8") as fh:
-        for row in csv.DictReader(fh):
-            pid = (row.get("process_uuid") or "").strip().lower()
-            if pid and pid in cleaned_procs:
-                bench_rows[pid] = row
+    bench_rows, _ = load_benchmark(WS_DIR)
+    bench_rows = {uid: row for uid, row in bench_rows.items() if uid in cleaned_procs}
 
     proc_idx = {uid: i for i, uid in enumerate(proc_list)}
     ef31_summary: dict[str, Any] = {}
@@ -1205,77 +1206,13 @@ def run_sim_all_and_export(
         for (ffid, fnm, tfid, tnm, trk, ur), cnt in sorted(st["r2_flow_map_stats"].items(), key=lambda kv: -kv[1]):
             w.writerow([ffid, fnm, tfid, tnm, trk, ur, cnt])
 
-    # Export Console-compatible tier-separated human-approved Round-2 decisions manifests (T1 procs + T2 orphans)!
-    dec_cols = [
-        "decision_id", "scope_type", "tier", "action", "entity_key", "exchange_iid",
-        "from_key", "to_key", "max_procs", "max_edges", "external_deps",
-        "before_raw", "after_raw", "evidence_quote", "auto_risk_flags",
-        "matched_rule", "next_route", "human_verdict", "human_note",
-    ]
-    note_str = "User explicitly directed Round-2 precision fusion ('3、补一轮精归并') on 2026-12-05T11:48+08:00."
-
-    proc_dec_csv = OUT_DIR / "round2_procs_decisions.csv"
-    proc_dec_rows = []
-    for idx, pid in enumerate(sorted(st["r2_proc_changes"].keys()), 1):
-        chgs = st["r2_proc_changes"][pid]
-        tracks = sorted({c["track"] for c in chgs})
-        pv = cleaned_procs[pid]["version"]
-        proc_dec_rows.append({
-            "decision_id": f"R2-PROC-{idx:05d}",
-            "scope_type": "ENTITY",
-            "tier": "T1",
-            "action": "ENTITY_SURGERY",
-            "entity_key": f"processes:{pid}@{pv}",
-            "exchange_iid": "",
-            "from_key": f"{pid}@{pv}",
-            "to_key": f"{pid}@{pv}",
-            "max_procs": 1,
-            "max_edges": len(chgs),
-            "external_deps": 0,
-            "before_raw": f"Post-Round-1 BAFU st=0 process {pid}@{pv} with {len(chgs)} remaining shadow/private EF exchange(s)",
-            "after_raw": f"Round-2 precision fusion ({','.join(tracks)}): reconnected/remapped {len(chgs)} exchange(s), Dual-Schema pass, Matrix pass",
-            "evidence_quote": "Full-graph Round-2 Sim-All verified: Matrix passed (0 blockers, 0 self-loops), Dual-Schema 0 fail, Closure 0 unresolved.",
-            "auto_risk_flags": "NON_DBCF_OWNER",
-            "matched_rule": "R4",
-            "next_route": "EXEC_NOW|ROUTE_BAFU_OWNER_DRAFT_SQL",
-            "human_verdict": "APPROVE",
-            "human_note": note_str,
-        })
-    with proc_dec_csv.open("w", newline="", encoding="utf-8") as fh:
-        w = csv.DictWriter(fh, fieldnames=dec_cols)
-        w.writeheader()
-        w.writerows(proc_dec_rows)
-    proc_dec_sha = hashlib.sha256(proc_dec_csv.read_bytes()).hexdigest()
-
-    orphan_dec_csv = OUT_DIR / "round2_orphans_decisions.csv"
-    orphan_dec_rows = []
-    for fidx, fid in enumerate(st["r2_retired_flows"], 1):
-        orphan_dec_rows.append({
-            "decision_id": f"R2-DELFLOW-{fidx:04d}",
-            "scope_type": "ENTITY",
-            "tier": "T2",
-            "action": "DELETE_BAFU_ORPHAN",
-            "entity_key": f"flows:{fid}@00.00.001",
-            "exchange_iid": "",
-            "from_key": "",
-            "to_key": "",
-            "max_procs": 1,
-            "max_edges": "",
-            "external_deps": 0,
-            "before_raw": f"BAFU st=0 private/shadow EF {fid}@00.00.001 (0 inbound after Round-2 process updates)",
-            "after_raw": "DELETED post-Round-2 after live full-DB 0-inbound verification across all owners & state_codes",
-            "evidence_quote": "Zero inbound references after Round-2 shadow reconnection and public EF remapping; never mutates Elementary flow typeOfDataSet (R10 clean).",
-            "auto_risk_flags": "NON_DBCF_OWNER|REQUIRES_ZERO_INBOUND_CHECK",
-            "matched_rule": "R13",
-            "next_route": "EXEC_NOW|ROUTE_BAFU_OWNER_DRAFT_SQL",
-            "human_verdict": "APPROVE",
-            "human_note": note_str,
-        })
-    with orphan_dec_csv.open("w", newline="", encoding="utf-8") as fh:
-        w = csv.DictWriter(fh, fieldnames=dec_cols)
-        w.writeheader()
-        w.writerows(orphan_dec_rows)
-    orphan_dec_sha = hashlib.sha256(orphan_dec_csv.read_bytes()).hexdigest()
+    # Reviewed files remain immutable. Use a new directory for changed proposals.
+    proc_dec_rows, orphan_dec_rows = evidence.round2_rows(st)
+    folder = OUT_DIR / "review" / evidence.digest([proc_dec_rows, orphan_dec_rows])
+    proc_dec_csv = folder / "round2_procs_decisions.csv"
+    orphan_dec_csv = folder / "round2_orphans_decisions.csv"
+    proc_dec_sha = evidence.write_pending(proc_dec_csv, proc_dec_rows)
+    orphan_dec_sha = evidence.write_pending(orphan_dec_csv, orphan_dec_rows)
 
     # C-12: Mechanical Release QA Redlines
     context = p3.worker_context(cleaned_procs, cf_lookup)

@@ -60,6 +60,7 @@ for p in (str(SCRIPT_DIR.parent), str(SCRIPT_DIR), str(CONSOLE_ROOT / "workflows
     if p not in sys.path:
         sys.path.insert(0, p)
 
+from benchmark_table import load_benchmark
 from _fusion_lib import parity  # noqa: E402
 import analyze_d4_d5_d6_matrix_lcia as d456  # noqa: E402
 import validate_matrix_readiness as vmr  # noqa: E402
@@ -494,12 +495,7 @@ def main() -> int:
                 plat_cf[mid][(fid_l, dir_u)] = val
 
     # Load benchmark
-    bench_by_uuid: dict[str, dict[str, Any]] = {}
-    with (WS_OUT / "benchmark-bafu2025-lcia.csv").open("r", encoding="utf-8", newline="") as fh:
-        for row in csv.DictReader(fh):
-            u = (row.get("process_uuid") or "").strip().lower()
-            if u:
-                bench_by_uuid[u] = row
+    bench_by_uuid, _ = load_benchmark(WS_OUT)
 
     s2_solved = False
     s2_err = None

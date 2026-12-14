@@ -46,6 +46,7 @@ if contracts_dir not in sys.path:
 if str(SCRIPT_DIR.parent) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR.parent))
 
+from benchmark_table import load_benchmark
 from _fusion_lib import parity
 import validate_matrix_readiness as vmr  # type: ignore[import-not-found]
 
@@ -1271,12 +1272,7 @@ def main() -> int:
     mat_b = sparse.csc_matrix((b_vals, (b_rows, b_cols)), shape=(n_ef, n))
 
     # Load official BAFU 2025 V2 LCIA benchmark
-    bench_by_uuid: dict[str, dict[str, Any]] = {}
-    with (WS_OUT / "benchmark-bafu2025-lcia.csv").open("r", encoding="utf-8", newline="") as fh:
-        for row in csv.DictReader(fh):
-            u = (row.get("process_uuid") or "").strip().lower()
-            if u:
-                bench_by_uuid[u] = row
+    bench_by_uuid, benchmark_rows = load_benchmark(WS_OUT)
 
     solve_ok = False
     solve_err = None
@@ -1627,12 +1623,12 @@ def main() -> int:
         ),
         "primary_cc_source": cc_primary_src,
         "benchmark_matched_processes": len(bench_by_uuid),
+        "benchmark_workbook_rows": benchmark_rows,
         "cli_study_capability_probe": cli_study_status,
         "cli_study_note": (
-            "CLI `study capabilities --json` returned FORBIDDEN (lca.study-api.v2 capability.read) "
-            "under the BAFU account session; therefore D6 relies on exact offline worker-aligned "
-            "sparse-LU cradle-to-gate calculation compared against the official BAFU 2025 V2 LCIA Results.xlsx "
-            "(11,744/11,747 matched processes across all 16 EF 3.1 categories)."
+            "D6 uses offline sparse-LU results and the BAFU 2025 V2 LCIA workbook. "
+            f"Matched {len(bench_by_uuid):,} of {benchmark_rows:,} workbook rows by process identity. "
+            "See the individual method summaries for numerical coverage."
         ),
         "ef31_results_using_db_st100_methods": d6_categories_db,
         "ef31_results_using_platform_cache_methods": d6_categories_plat,

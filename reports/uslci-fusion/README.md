@@ -13,6 +13,38 @@ Use a fresh offline workspace for each frozen input. Retain the source, public f
 - For C-12, see [solver evidence](../_fusion_lib/README.md#solver-evidence). The score scope is the complete solved USLCI inventory per unit of reference flow. The openLCA demand scaling applies only to its benchmark sample. `--require-worker-parity` requires a successful comparison. `--fail-on-qa-redlines` rejects incomplete or failing checks.
 - T4 reviews bind the six assembled files, pairing and deterministic sample. Rebuild the review if an input changes. The naturalness target of 4.5 and accuracy target of 4.6 are reported separately from the zero-defect gate. An incomplete sample cannot qualify.
 
+## Interpreting D3 and D4
+
+Use a new offline output directory for each frozen input. Preserve previous
+assessments. Rerun C1 before C2 when an old assessment lacks the versioned
+demand ledger. A historical top-25 table cannot reconstruct individual rows.
+
+D3 resolves public and owner flows by ID and revision before counting elementary
+exchanges. Method coverage records the presence of a factor on that revision and
+direction, including zero factors. This count does not establish numerical
+characterization or regional applicability. A missing denominator stays empty.
+
+D4 lists each declared product input or waste output without a reference
+exchange of the same flow revision in the selected inventory. The table keeps
+private and public counts, signs, process versions and exchange IDs. Zero and
+negative entries remain visible. Worker applies allocation, signed aggregation,
+routing and provider checks separately. Compare the two sets on exact exchange
+keys and record the Worker component boundary.
+
+The source bucket uses the original process, the B2 trace and original flow
+definition, with B3 parentage for split processes. The source ordinal and
+openLCA internal ID have different meanings. A cutoff tag describes the raw
+category. A bridge tag describes the process category. Neither proves an
+external supplier should be added. Keep source conflicts, unverified origins
+and missing types separate. For restricted offline comparisons, pass the
+retained reference keys as `held_reference_flows` to `assess_exchanges` and
+review `held_demands` separately. An excluded provider cannot become a newly
+missing supplier merely because its process is absent from the input slice.
+
+The Markdown preview groups the top 15 flow revisions and source buckets.
+Workbook sheet 03 lists every unmatched exchange. Inspect both the JSON details
+and counts before attributing any discrepancy or proposing changes.
+
 ## Script Inventory
 
 ### Shared Utilities
@@ -47,6 +79,24 @@ Use a fresh offline workspace for each frozen input. Retain the source, public f
 
 - `c1_stage_c_audit_and_parity.py`: Read-only post-upgrade `D1`–`D9` fusion quality assessment and live DB vs. openLCA `09.0` parity verification.
 - `c2_build_stage_c_deliverables.py`: Generates `USLCI-融合质量评估报告-v1` (Markdown + Excel) and `issue-ledger.csv`.
+
+### Reading Stage C benchmark evidence
+
+Keep each openLCA export with the original merged process files. C1 checks
+the unique reference exchange, flow, amount and unit. It retains every
+benchmark row, including failed and unmatched rows, and records eligibility
+per metric. A missing required IPCC observation prevents complete acceptance.
+Keep the original Worker comparison on its separate per-unit basis.
+
+Ratios use finite signed denominators whose magnitude exceeds 1e-12.
+The detail distinguishes explicit zero, small nonzero, missing, invalid and
+unlisted sparse inventory fields. A2 omits unobserved LCI keys from its sparse
+dictionary. A blank exported CO2 field cannot establish a measured zero.
+A zero numerator with an eligible denominator gives a valid zero ratio.
+
+Generate C1 and C2 in the same new workspace. C2 requires the matching
+detail digest, status counts and denominators. Regenerate an old report from
+its retained input files before using it in a new comparison.
 
 ### Stage D — T4 Full-Database Chinese (`zh`) Localization (`tiangong-lca/foundry#349`)
 
@@ -83,3 +133,22 @@ export USLCI_OWNER_USER_ID=5c784552-09a5-43dc-b704-b96ed3239ecd
 ```
 
 Load read-only database connection variables from `$LCA_DATA_CONSOLE_ROOT/.env.main.local` in the shell before invoking read-only analysis scripts (`set -a; . "$LCA_DATA_CONSOLE_ROOT/.env.main.local"; set +a`). Never echo, log, or commit credential values.
+
+## Co-product allocation checks
+
+B3 derives the selected co-product from its original exchange and the
+declared allocation targets. Keep the source allocation method fixed.
+A missing share for that co-product in a valid allocation vector contributes
+zero. The single legacy targetless full share belongs to the parent reference.
+Duplicate or unknown targets, invalid percentages and unbalanced vectors stop
+materialization. Check the B2 source record before retrying.
+
+The TIDAS Perc format allows at most three fractional digits. B3 scales
+declared exchange quantities using decimal arithmetic and rounds only the final
+product to the documented 38 significant digits of a TIDAS Real, using
+half-even rounding. Non-finite amounts and products outside the finite
+nonzero Worker range stop the run. A regenerated candidate may therefore
+retain more digits than a historical 12-digit document. Compare exact source
+and reference identities, exchange membership, quantities and scores before
+proposing any data correction. A changed rendering alone carries no write
+authority.

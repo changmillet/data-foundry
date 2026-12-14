@@ -1,7 +1,7 @@
 {
   "$schema": "../specs/schemas/file-location-registry.schema.json",
   "schema_version": 1,
-  "updated_at_utc": "2026-12-13T17:40:49Z",
+  "updated_at_utc": "2026-12-14T03:18:32Z",
   "policy_doc": "docs/file-organization.md",
   "entries": [
     {
@@ -1028,6 +1028,45 @@
       "sensitivity": "Non-sensitive governance runbook; private BAFU artifacts and credentials remain in ignored local paths.",
       "tracked": true,
       "notes": "Records the scope-bounded 2026-12-04 human-authorized SQL-lane exception delegated to tiangong-lca-data-console for BAFU owner-draft fusion cleaning, read-only analysis rules, and §5 execution record and recorded deviations (#338, #343, #347)."
+    },
+    {
+      "id": "bafu-p5-execute-bafu-waves-archive",
+      "status": "moved",
+      "classification": "frozen-source-evidence",
+      "current_path": "reports/bafu-fusion/p5_execute_bafu_waves.frozen-source.md",
+      "previous_paths": ["reports/bafu-fusion/p5_execute_bafu_waves.py"],
+      "owner": "tiangong-lca-data-foundry",
+      "task_id": "397",
+      "referenced_by": ["reports/bafu-fusion/README.md"],
+      "sensitivity": "Historical script source only. Keep credentials, payloads, decisions and operational receipts private.",
+      "tracked": true,
+      "notes": "Read-only evidence under the BAFU runbook section 5 D-B1. Former execution path retired."
+    },
+    {
+      "id": "bafu-p5b-execute-round2-fusion-archive",
+      "status": "moved",
+      "classification": "frozen-source-evidence",
+      "current_path": "reports/bafu-fusion/p5b_execute_round2_fusion.frozen-source.md",
+      "previous_paths": ["reports/bafu-fusion/p5b_execute_round2_fusion.py"],
+      "owner": "tiangong-lca-data-foundry",
+      "task_id": "397",
+      "referenced_by": ["reports/bafu-fusion/README.md"],
+      "sensitivity": "Historical script source only. Keep credentials, payloads, decisions and operational receipts private.",
+      "tracked": true,
+      "notes": "Read-only evidence under the BAFU runbook section 5 D-B1. Former execution path retired."
+    },
+    {
+      "id": "bafu-zh-p4-execute-zh-waves-archive",
+      "status": "moved",
+      "classification": "frozen-source-evidence",
+      "current_path": "reports/bafu-fusion/zh_p4_execute_zh_waves.frozen-source.md",
+      "previous_paths": ["reports/bafu-fusion/zh_p4_execute_zh_waves.py"],
+      "owner": "tiangong-lca-data-foundry",
+      "task_id": "397",
+      "referenced_by": ["reports/bafu-fusion/README.md"],
+      "sensitivity": "Historical script source only. Keep credentials, payloads, decisions and operational receipts private.",
+      "tracked": true,
+      "notes": "Read-only evidence under the BAFU runbook section 5 D-B1. Former execution path retired."
     },
     {
       "id": "workspace-retention-policy",
