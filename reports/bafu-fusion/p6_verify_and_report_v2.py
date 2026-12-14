@@ -63,6 +63,7 @@ for p in (str(SCRIPT_DIR), str(CONSOLE_ROOT / "workflows/database-change/contrac
 
 import analyze_d4_d5_d6_matrix_lcia as d456  # noqa: E402
 import p3_design_and_sim_all as p3  # noqa: E402
+from benchmark_table import load_benchmark
 from _fusion_lib import parity  # noqa: E402
 import validate_decision_manifest as vdm  # noqa: E402
 import validate_matrix_readiness as vmr  # noqa: E402
@@ -590,10 +591,7 @@ def run_live_gates(snap: dict[str, Any]) -> dict[str, Any]:
             rec = json.loads(line)
             src2026[rec["process_uuid"].lower()] = rec
 
-    bench_rows: dict[str, dict[str, Any]] = {}
-    with (WS_OUT / "benchmark-bafu2025-lcia.csv").open(encoding="utf-8") as fh:
-        for row in csv.DictReader(fh):
-            bench_rows[row["process_uuid"].lower()] = row
+    bench_rows, _ = load_benchmark(WS_OUT)
 
     cc_mid = "6209b35f-9447-40b5-b68c-a1099e3674a0"
     ef31_summary: dict[str, Any] = {}

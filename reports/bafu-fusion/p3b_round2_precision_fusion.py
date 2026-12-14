@@ -64,6 +64,7 @@ for _p in (str(SCRIPT_DIR), str(REPORTS_DIR), str(CONSOLE_ROOT / "workflows" / "
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from benchmark_table import load_benchmark
 from _fusion_lib import ef_guards, parity, verify  # noqa: E402
 import p3_design_and_sim_all as p3  # noqa: E402
 try:
@@ -1095,12 +1096,8 @@ def run_sim_all_and_export(
     r1_cc_units = r1_summary["sim_all_gates"]["climate_change_by_bench_unit"]
 
     src2026 = st["src2026"]
-    bench_rows: dict[str, dict[str, Any]] = {}
-    with (WS_DIR / "benchmark-bafu2025-lcia.csv").open("r", encoding="utf-8") as fh:
-        for row in csv.DictReader(fh):
-            pid = (row.get("process_uuid") or "").strip().lower()
-            if pid and pid in cleaned_procs:
-                bench_rows[pid] = row
+    bench_rows, _ = load_benchmark(WS_DIR)
+    bench_rows = {uid: row for uid, row in bench_rows.items() if uid in cleaned_procs}
 
     proc_idx = {uid: i for i, uid in enumerate(proc_list)}
     ef31_summary: dict[str, Any] = {}

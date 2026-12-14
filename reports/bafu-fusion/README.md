@@ -2,6 +2,22 @@
 
 Read-only analysis, governed cleaning, and full-context Chinese (`zh`) localization scripts for BAFU owner-draft tasks (`tiangong-lca/foundry#338` and `tiangong-lca/foundry#343`).
 
+## Official workbook identities
+
+Run `p1_source_and_benchmark.py` against the original 2025 workbook, XML catalogs and
+the 2025-to-2026 raw comparison. The mapper assigns a process at most once across
+the sheet. Exact product and classification matches take priority. Export unit
+labels and a repeated last subcategory stay visible as distinct match methods.
+A trailing `U` variant requires consistent geography and reference exchanges,
+the same dataset number and the original XML digests for both releases. Ties and
+missing evidence remain unassigned. Review `geography_label_conflict_rows` before
+using geographic assumptions.
+
+The shared reader checks the P1 digest and counts when the companion report is
+available. It rejects duplicate workbook rows, repeated process IDs and ambiguous
+assignments. An identity match preserves the workbook value and unit. Unit
+conversion, process-change status and numerical acceptance require separate checks.
+
 ## Solver checks
 
 Both P3 rounds compare EF climate scores per process quantitative reference. Each score includes the process reference amount. Use [context-bound Worker evidence](../_fusion_lib/README.md#solver-evidence) from the same full graph and factor inputs. The optional `--fail-on-qa-redlines` switch rejects skipped parity and failed gates. A completed diagnostic run alone conveys no release approval.
