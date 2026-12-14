@@ -42,10 +42,11 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 import copy
 import csv
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation, localcontext
 import gzip
 import json
 import math
@@ -834,12 +835,86 @@ def load_valid_tidas_locations() -> set[str]:
     return out
 
 
-def format_amount_str(val: float) -> str:
-    if val == 0.0:
+def _amount(value: Any) -> Decimal:
+    """Reject incomplete numbers and quantities the solver cannot represent."""
+    text = str(value).strip()
+    try:
+        number = Decimal(text)
+    except InvalidOperation as exc:
+        raise ValueError("Missing or invalid BAFU amount") from exc
+    if "_" in text or not number.is_finite() or not math.isfinite(float(number)):
+        raise ValueError("Invalid or non-finite BAFU amount")
+    if number and not float(number):
+        raise ValueError("BAFU nonzero amount underflows the numerical model")
+    return number
+
+
+def scaled_amount(value: Any, factor: float) -> Decimal:
+    amount, scale = _amount(value), _amount(factor)
+    if scale <= 0:
+        raise ValueError("BAFU conversion factor must be positive")
+    with localcontext() as ctx:
+        ctx.prec = max(ctx.prec, len(amount.as_tuple().digits) + len(scale.as_tuple().digits))
+        return _amount(amount * scale)
+
+
+def format_amount_str(val: Decimal | float) -> str:
+    value = _amount(val)
+    if not value:
         return "0"
-    if abs(val - round(val)) < 1e-12 and abs(val) < 1e12:
-        return str(int(round(val)))
-    return f"{val:.12g}"
+    # Keep the previous spelling only if no significant digit would be lost.
+    compact = f"{float(value):.12g}"
+    if Decimal(compact) == value:
+        return compact
+    text = format(value, "f" if -6 <= value.adjusted() < 12 else "e")
+    digits, marker, exponent = text.partition("e")
+    if "." in digits:
+        digits = digits.rstrip("0").rstrip(".")
+    return digits + marker + exponent
+
+
+def source_exchanges(
+    exchanges: list[dict[str, Any]], sources: list[dict[str, Any]]
+) -> Iterator[tuple[dict[str, Any], dict[str, Any]]]:
+    """The frozen P1 import numbers exchanges from one and source ordinals from zero."""
+    for ordinal, (exchange, source) in enumerate(zip(exchanges, sources, strict=True)):
+        if source.get("ordinal") != ordinal or str(exchange.get("@dataSetInternalID")) != str(ordinal + 1):
+            raise ValueError("BAFU source ordinal differs from the exchange identity")
+        yield exchange, source
+
+
+def apply_source_amount(
+    exchange: dict[str, Any], raw: Any, factor: float, *, relative_tolerance: float
+) -> bool:
+    """Apply one source-to-final-unit conversion without scaling an already scaled value."""
+    target = scaled_amount(raw, factor)
+    current = _amount(exchange.get("meanAmount"))
+    if _amount(exchange.get("resultingAmount", current)) != current:
+        raise ValueError("Conflicting mean and resulting amounts require separate evidence")
+    if current == target:
+        return False
+    # Relative tolerance absorbs representation noise. A unit-sized floor would
+    # treat an entire physical conversion as optional for small exchanges.
+    if abs(target - current) <= Decimal(str(relative_tolerance)) * max(abs(current), abs(target)):
+        return False
+    if exchange.get("referenceToVariable") or any(
+        exchange.get(field) is not None for field in ("minimumAmount", "maximumAmount")
+    ):
+        raise ValueError("Variable or bounded BAFU exchange requires its own conversion evidence")
+    exchange["meanAmount"] = exchange["resultingAmount"] = format_amount_str(target)
+    return True
+
+
+def reconcile_retained_length(mapping: dict[str, Any], final_fp: str, final_unit: str) -> None:
+    """T7 also changes the length property for private elementary flows retained by T4."""
+    if mapping["matched"] or mapping["target_public_fp"] != PRIV_FP_AMT_KM:
+        return
+    if (mapping["src_unit"], mapping["target_public_unit"], final_fp, final_unit) != (
+        "km", "km", FP_LENGTH, "m"
+    ) or mapping["amount_scale_from_src"] != 1.0 or mapping["scale_rule"] != "keep_private":
+        raise ValueError("Unverified private BAFU length transition")
+    mapping.update(target_public_fp=final_fp, target_public_unit=final_unit,
+                   amount_scale_from_src=1000.0, scale_rule="T7_retained_km_to_m")
 
 
 def extract_ilcd_compartment(ci: dict[str, Any] | None) -> str:
@@ -1430,8 +1505,7 @@ def build_cleaned_bafu_state() -> dict[str, Any]:
     for uid, prow in bafu_procs_raw.items():
         db_exs = ensure_list(prow["json_ordered"]["processDataSet"]["exchanges"]["exchange"])
         src_exs = src2026[uid]["exchanges"]
-        assert len(db_exs) == len(src_exs), f"Exchange count mismatch on {uid}"
-        for dex, sex in zip(db_exs, src_exs):
+        for dex, sex in source_exchanges(db_exs, src_exs):
             fid = str(dex["referenceToFlowDataSet"]["@refObjectId"]).lower()
             if fid not in ef_ids:
                 continue
@@ -1591,7 +1665,7 @@ def build_cleaned_bafu_state() -> dict[str, Any]:
         ).strip()
         db_exs = ensure_list(pds["exchanges"]["exchange"])
         src_exs = src2026[uid]["exchanges"]
-        for dex, sex in zip(db_exs, src_exs):
+        for dex, sex in source_exchanges(db_exs, src_exs):
             fid = str(dex["referenceToFlowDataSet"]["@refObjectId"]).lower()
             if fid not in collapsed_targets:
                 continue
@@ -1805,6 +1879,9 @@ def build_cleaned_bafu_state() -> dict[str, Any]:
             "user_id": BAFU_USER_ID,
             "json_ordered": new_doc,
         }
+        if fid in t4_ef_map:
+            final_fp = get_flow_ref_fp_id(new_doc)
+            reconcile_retained_length(t4_ef_map[fid], final_fp, fp_ref_unit.get(final_fp, "?"))
         flow_change_tags[fid] = list(changes)
         if any(c.startswith("t7_") for c in changes):
             t7_rewired_flows.append({"flow_id": fid, "version": frow["version"].strip(), "changes": ";".join(changes)})
@@ -1927,17 +2004,17 @@ def build_cleaned_bafu_state() -> dict[str, Any]:
         src_exs = src2026[uid]["exchanges"]
         qref_iid = str(pinfo["quantitativeReference"]["referenceToReferenceFlow"])
 
-        for dex, sex in zip(db_exs, src_exs):
+        for dex, sex in source_exchanges(db_exs, src_exs):
             fid = str(dex["referenceToFlowDataSet"]["@refObjectId"]).lower()
             src_unit = (sex.get("unit") or "").strip()
-            src_amt = float(sex.get("mean_value") or 0.0)
-            db_amt = float(dex.get("meanAmount") or 0.0)
+            src_amt = sex.get("mean_value")
             is_qref = str(dex.get("@dataSetInternalID")) == qref_iid
 
             # 1) Elementary flow remapping (Wave 2A T4) + unit normalization (Bq->kBq, Water kg->m3, km->m, kWh->MJ)
             if fid in t4_ef_map:
                 m = t4_ef_map[fid]
-                target_amt = src_amt * float(m["amount_scale_from_src"])
+                if m["src_unit"] != src_unit:
+                    raise ValueError("BAFU elementary source unit differs from the mapping")
                 if m["matched"]:
                     pub_id = m["target_public_id"]
                     pub_ver = m["target_public_ver"]
@@ -1962,10 +2039,7 @@ def build_cleaned_bafu_state() -> dict[str, Any]:
                     t4_exchanges_remapped += 1
                     t4_ef_procs[fid].add(uid)
                     proc_change_tags[uid].add("t4_ef_remap")
-                if abs(target_amt - db_amt) > 1e-12 * max(abs(target_amt), abs(db_amt), 1.0):
-                    sval = format_amount_str(target_amt)
-                    dex["meanAmount"] = sval
-                    dex["resultingAmount"] = sval
+                if apply_source_amount(dex, src_amt, m["amount_scale_from_src"], relative_tolerance=1e-12):
                     t6_counters[f"ef_unit_fix:{m['scale_rule']}"] += 1
                     t6_rule_procs[f"ef_unit_fix:{m['scale_rule']}"].add(uid)
                     proc_change_tags[uid].add(f"ef_unit_fix:{m['scale_rule']}")
@@ -2021,11 +2095,7 @@ def build_cleaned_bafu_state() -> dict[str, Any]:
                     rule_tag = "t6_kmy_to_ma_x1000"
 
                 if desired_factor is not None:
-                    target_amt = src_amt * desired_factor
-                    if abs(target_amt - db_amt) > 1e-9 * max(abs(target_amt), abs(db_amt), 1.0):
-                        sval = format_amount_str(target_amt)
-                        dex["meanAmount"] = sval
-                        dex["resultingAmount"] = sval
+                    if apply_source_amount(dex, src_amt, desired_factor, relative_tolerance=1e-9):
                         t6_counters[rule_tag] += 1
                         t6_rule_procs[rule_tag].add(uid)
                         proc_change_tags[uid].add(rule_tag)

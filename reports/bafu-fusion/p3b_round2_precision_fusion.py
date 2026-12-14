@@ -248,18 +248,22 @@ def resolve_r3_unit_scale(src_u: str, tgt_u: str, name_l: str) -> tuple[float | 
     return None, ""
 
 
-def fmt_dec(val: float) -> str:
-    if val == 0.0:
-        return "0"
-    s = f"{val:.12g}"
-    return s
+def round2_amount_unit(
+    source_unit: str, current_unit: str, mapping: dict[str, Any] | None
+) -> str:
+    """A retained elementary amount may have already changed units in the first pass."""
+    if not mapping or mapping["amount_scale_from_src"] == 1.0:
+        return source_unit or current_unit
+    transition = (mapping["src_unit"], mapping["target_public_unit"], mapping["amount_scale_from_src"])
+    if (mapping["matched"] or transition not in {("km", "m", 1000.0), ("Bq", "kBq", 0.001)}
+            or (source_unit and source_unit != transition[0]) or current_unit != transition[1]):
+        raise ValueError("Inconsistent first-round BAFU amount unit")
+    return current_unit
 
 
 def scale_amount_str(amt_str: str, factor: float) -> str:
-    if factor == 1.0:
-        return amt_str
-    v = float(amt_str) * factor
-    return fmt_dec(v)
+    value = p3.scaled_amount(amt_str, factor)
+    return amt_str if factor == 1.0 else p3.format_amount_str(value)
 
 
 def extract_src_ex_number(ex: dict[str, Any]) -> str | None:
@@ -687,6 +691,9 @@ def build_round2_state() -> dict[str, Any]:
             flow_cas = p3.norm_cas(fds.get("CASNumber"))
             sex = (src_by_num_name.get((ex_num, flow_name_l)) or src_by_num.get(ex_num)) if ex_num else None
 
+            src_u_raw = (sex.get("unit") or "").strip() if sex else ""
+            src_unit = round2_amount_unit(src_u_raw, flow_unit_of_bafu.get(fid, ""), st["t4_ef_map"].get(fid))
+
             # ---------------------------------------------------------------
             # SUB-TRACK 3.1: Technosphere Shadow Reconnection (group_code != 4)
             # ---------------------------------------------------------------
@@ -698,7 +705,7 @@ def build_round2_state() -> dict[str, Any]:
                     ds_num_to_loc=ds_num_to_loc,
                     ds_num_name_to_loc=ds_num_name_to_loc,
                 )
-                src_u_raw = (sex.get("unit") or "").strip()
+                # Match the original source identity, then convert only the remaining unit difference.
                 key = (src_nm, src_loc, norm_tech_unit(src_u_raw))
                 cands = prod_qref_by_key.get(key, set())
                 assert len(cands) == 1, f"Shadow exchange ambiguous/missing target: pid={pid} key={key} cands={cands}"
@@ -707,7 +714,7 @@ def build_round2_state() -> dict[str, Any]:
 
                 # Align unit if target real BAFU Product flow was scaled in Round-1 T6!
                 tgt_u = flow_unit_of_bafu.get(tfid, "?")
-                norm_su = norm_tech_unit(src_u_raw)
+                norm_su = norm_tech_unit(src_unit)
                 scale = 1.0
                 scale_tag = "exact_1to1"
                 if norm_su == tgt_u:
@@ -723,7 +730,7 @@ def build_round2_state() -> dict[str, Any]:
                 elif norm_su == "my" and tgt_u == "m*a":
                     scale, scale_tag = 1.0, "t6_shadow_my_to_ma_1to1"
                 elif norm_su == "tkm" and tgt_u == "kg*km":
-                    scale, scale_tag = 0.001, "t6_shadow_tkm_to_kgkm_div1000"
+                    scale, scale_tag = 1000.0, "t6_shadow_tkm_to_kgkm_x1000"
                 elif norm_su == "hr" and tgt_u == "h":
                     scale, scale_tag = 1.0, "t6_shadow_hr_to_h"
                 elif norm_su == "p" and tgt_u == "Item(s)":
@@ -754,7 +761,6 @@ def build_round2_state() -> dict[str, Any]:
             # True Elementary Flow (group_code == 4 or no source sex)
             src_cat = (sex.get("category") or "") if sex else ""
             src_sub = (sex.get("sub_category") or "") if sex else ""
-            src_unit = (sex.get("unit") or flow_unit_of_bafu.get(fid, "")) if sex else flow_unit_of_bafu.get(fid, "")
 
             # ---------------------------------------------------------------
             # SUB-TRACK 3.2: Land Use Crosswalk + 4 Exact Volume Occupied EFs
