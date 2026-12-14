@@ -13,6 +13,38 @@ Use a fresh offline workspace for each frozen input. Retain the source, public f
 - For C-12, see [solver evidence](../_fusion_lib/README.md#solver-evidence). The score scope is the complete solved USLCI inventory per unit of reference flow. The openLCA demand scaling applies only to its benchmark sample. `--require-worker-parity` requires a successful comparison. `--fail-on-qa-redlines` rejects incomplete or failing checks.
 - T4 reviews bind the six assembled files, pairing and deterministic sample. Rebuild the review if an input changes. The naturalness target of 4.5 and accuracy target of 4.6 are reported separately from the zero-defect gate. An incomplete sample cannot qualify.
 
+## Interpreting D3 and D4
+
+Use a new offline output directory for each frozen input. Preserve previous
+assessments. Rerun C1 before C2 when an old assessment lacks the versioned
+demand ledger. A historical top-25 table cannot reconstruct individual rows.
+
+D3 resolves public and owner flows by ID and revision before counting elementary
+exchanges. Method coverage records the presence of a factor on that revision and
+direction, including zero factors. This count does not establish numerical
+characterization or regional applicability. A missing denominator stays empty.
+
+D4 lists each declared product input or waste output without a reference
+exchange of the same flow revision in the selected inventory. The table keeps
+private and public counts, signs, process versions and exchange IDs. Zero and
+negative entries remain visible. Worker applies allocation, signed aggregation,
+routing and provider checks separately. Compare the two sets on exact exchange
+keys and record the Worker component boundary.
+
+The source bucket uses the original process, the B2 trace and original flow
+definition, with B3 parentage for split processes. The source ordinal and
+openLCA internal ID have different meanings. A cutoff tag describes the raw
+category. A bridge tag describes the process category. Neither proves an
+external supplier should be added. Keep source conflicts, unverified origins
+and missing types separate. For restricted offline comparisons, pass the
+retained reference keys as `held_reference_flows` to `assess_exchanges` and
+review `held_demands` separately. An excluded provider cannot become a newly
+missing supplier merely because its process is absent from the input slice.
+
+The Markdown preview groups the top 15 flow revisions and source buckets.
+Workbook sheet 03 lists every unmatched exchange. Inspect both the JSON details
+and counts before attributing any discrepancy or proposing changes.
+
 ## Script Inventory
 
 ### Shared Utilities
