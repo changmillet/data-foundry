@@ -28,9 +28,9 @@ checkPaths:
   - docs/package-distribution-contract.md
   - specs/import-profiles.json
   - test/unit/zero-javascript-ratchet.test.mts
-lastReviewedAt: 2026-12-12
-lastReviewedCommit: 7b46af3db84d539d36205a640d2d5bf4778d0b51
-lastReviewedNote: "Foundry #380 follow-up: reviewed two source-bound Linux timing scenarios, normalized worst-case scheduling and held-out evidence. Original macOS/Windows policies, complete source/runtime qualification, ownership, task/credential gates and no-publish-replay boundaries remain unchanged."
+lastReviewedAt: 2026-12-14
+lastReviewedCommit: a3bbd72cbd23b16b7af25cff583614b836e25bcb
+lastReviewedNote: "Foundry #392 reviewed scientific repair. The existing scientific selection and user commands cover both transports."
 ---
 
 # TianGong LCA Data Foundry

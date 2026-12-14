@@ -31,7 +31,10 @@ import { runDatasetCurationCleanup } from "./import-curation/curation-cleanup.ts
 import { runDatasetCurationGate } from "./import-curation/curation-gate.ts";
 import { projectFoundryValidationReferences } from "./foundry-validation-reference-context.ts";
 import { datasetIdentity, detectDatasetType } from "./import-curation/internal/dataset-payload.ts";
-import type { ScientificRepairEvidence } from "./foundry-scientific-repair.ts";
+import {
+  readScientificWorkerInput,
+  type ScientificRepairEvidence,
+} from "./foundry-scientific-repair.ts";
 
 const invalid = (message: string) =>
   new FoundryContextError("repair_edge_preflight_invalid", message);
@@ -112,11 +115,7 @@ export async function prepareEdgeProcessRepair(
   const documents = path.join(directory, "validation-references.json");
   let validationReferences = references.referenceDocuments;
   if (files.scientific) {
-    const input = JSON.parse(
-      readFoundryInput(context, files.scientific.worker_input.path, 64 * 1024 * 1024).toString(
-        "utf8",
-      ),
-    );
+    const input = readScientificWorkerInput(context, files.scientific);
     const frozen = workflowObject(input.baseline).documents;
     if (!Array.isArray(frozen))
       throw invalid(

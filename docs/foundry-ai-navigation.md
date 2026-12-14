@@ -26,9 +26,9 @@ checkPaths:
   - specs/module-budgets.json
   - specs/import-profiles.json
   - test/README.md
-lastReviewedAt: 2026-12-07
-lastReviewedCommit: 221c53d1c63d4e18b6f78eb66f47f7f422828f9a
-lastReviewedNote: "Foundry #361: reviewed Phase-2 reports LLM subprocess env allowlist and fetch timeout hardening alongside core src/ deduplication onto shared inside(), canonicalDecimal, and native Node 24 zlib.crc32 (with identityPatchStage already unified in #360); navigation owners, module budgets, and runtime boundaries remain unchanged."
+lastReviewedAt: 2026-12-14
+lastReviewedCommit: a3bbd72cbd23b16b7af25cff583614b836e25bcb
+lastReviewedNote: "Foundry #392 reviewed scientific repair. Added a route to the bounded provider-impact input reader and double census."
 ---
 
 # Foundry AI Navigation
@@ -220,3 +220,7 @@ For multilingual identity queries, use `bundle-source-context.ts` and `identity-
 For original-task continuation, navigate to `foundry-task-runtime-adoption.ts` / `foundry-task-runtime-adoption-write.ts` for qualified immutable transitions, `foundry-assessment-producer.ts` for retained locator provenance, and `foundry-workflow-identity-recovery.ts` / `identity-preflight-recovery-proof.ts` for strict retained diagnostics. Missing original authentication cannot be manufactured; see [the public contract](public-runtime-contract.md#same-task-compatibility-and-retained-identity-diagnostics).
 
 Managed original-entry adoption starts at `foundry-managed-host.ts`, `foundry-managed-adoption.ts` and `foundry-managed-authentication.ts`. The control component reader proves exact carrier/runtime closure and brands inventory-bound Q; no CLI protocol extension or retired root controller is used. True subprocess scenarios, rather than parent-process auth mocks alone, qualify this boundary.
+
+## Scientific repair evidence
+
+Start with [the public repair protocol](public-runtime-contract.md#scientific-process-repair). `foundry-scientific-repair.ts` binds the reviewer, selected sources and trusted Worker. `foundry-repair-provider-frames.ts` reads the optional large-family format. `foundry-repair-census.ts` checks the complete authenticated directory and family before and after the change. Only its verified v2 Flow projection uses the larger directory limit. See [native qualification](../test/README.md#native-scientific-repair-qualification) for isolated tests.

@@ -20,9 +20,9 @@ checkPaths:
   - reports/_fusion_lib/retention.py
   - reports/_fusion_lib/README.md
   - reports/run.sh
-lastReviewedAt: 2026-12-06
-lastReviewedCommit: 106be3bff7cdbd6cd2046803dd09b2956e82ad94
-lastReviewedNote: "Foundry #350: established the `.foundry/workspaces/` retention policy, read-only inventory audit via `reports/_fusion_lib/retention.py`, and mandatory evidence-preservation and non-age-based disposability invariants."
+lastReviewedAt: 2026-12-14
+lastReviewedCommit: a3bbd72cbd23b16b7af25cff583614b836e25bcb
+lastReviewedNote: "Foundry #392 reviewed scientific repair. Full reviewed files stay selected across reentry. Synthetic fixtures do not change workspace retention."
 ---
 
 # Foundry Workspace Retention Policy

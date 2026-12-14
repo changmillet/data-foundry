@@ -1426,7 +1426,7 @@
       "link_semantics_version": "signed-flow-balance-v1",
       "method_ids": [],
       "provider_candidate_eligibility_mode": "opposite_sign_reference_port",
-      "provider_lineage_policy": "version-exact-lineage-gate-v1",
+      "provider_lineage_policy": "volume-lineage-evidence-v2",
       "provider_rule": "split_by_process_volume",
       "reference_normalization_mode": "strict",
       "self_loop_cutoff": 0.999999,
@@ -1482,7 +1482,7 @@
       "scope": "public_plus_owner_draft"
     }
   },
-  "baseline_sha256": "521abeb7473424729a6a6ab0f40efd6a441f10ce72f18e74f8316422ef2b933a",
+  "baseline_sha256": "9acac1161854bcdecc81d513b643c30b3d1117411edb5aea6a3e54634f5f46eb",
   "expected_worker_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
   "mode": "matrix_only",
   "overlays": [

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import childProcess from "node:child_process";
 import fs from "node:fs";
 import { FOUNDRY_TIDAS_EXPECTATION_SCHEMA } from "../../src/lib/foundry-runtime-qualification.ts";
@@ -29,11 +30,38 @@ const object = (value: unknown) => value as Json;
 export interface ScientificRepairQaConfiguration {
   schema: "tiangong-foundry.scientific-repair-qa.v1";
   host_config_root: string;
+  transport?: "framed-v2";
+  large_revision_history?: boolean;
   tidas_executable: string;
   tidas_sha256: string;
   tidas_version: string;
   tidas_asset_fingerprint: string;
   evidence_directory: string;
+}
+
+// Independent encoder for the synthetic native transport fixture.
+function encodeFramedInput(input: Json): string {
+  const baseline = object(input.baseline);
+  const documents = baseline.documents as Json[];
+  const models = baseline.models as Json[];
+  const overlays = input.overlays as Json[];
+  const line = (row: unknown) => JSON.stringify(row) + "\n";
+  const frozen = [{ ...baseline, documents: [], models: [] }, ...documents, ...models]
+    .map(line)
+    .join("");
+  return (
+    line("worker.provider-impact.input.v2") +
+    line({
+      expected_worker_sha256: input.expected_worker_sha256,
+      baseline_sha256: createHash("sha256").update(frozen).digest("hex"),
+      mode: input.mode,
+      document_count: documents.length,
+      model_count: models.length,
+      overlay_count: overlays.length,
+    }) +
+    frozen +
+    overlays.map(line).join("")
+  );
 }
 
 export async function verifyGuardedUpdate(
@@ -95,6 +123,25 @@ export async function verifyGuardedUpdate(
       ),
     );
     nativeInput.expected_worker_sha256 = workerRuntime.executable.sha256;
+    if (scientific.large_revision_history) {
+      assert.equal(scientific.transport, "framed-v2");
+      const docs = object(nativeInput.baseline).documents as Json[];
+      const peer = docs.filter((item) => object(item.identity).dataset_type === "process")[1];
+      for (let i = 1; i <= 11; i++) {
+        const older = structuredClone(peer);
+        const revision = "00.00." + String(i).padStart(3, "0");
+        object(older.identity).version = revision;
+        const body = object(object(older.document).processDataSet);
+        object(object(body.administrativeInformation).publicationAndOwnership)[
+          "common:dataSetVersion"
+        ] = revision;
+        object(object(body.processInformation).dataSetInformation)["common:generalComment"] = [
+          { "@xml:lang": "en", "#text": "a".repeat(6 * 1024 * 1024) },
+        ];
+        older.document_sha256 = sha256Json(older.document);
+        docs.push(older);
+      }
+    }
   }
   const facade = createFoundryFacade({
     ...facadeOptions,
@@ -392,7 +439,12 @@ export async function verifyGuardedUpdate(
   let scientificDescriptor: string | undefined;
   let scientificSources: string[] = [];
   if (nativeInput && workerRuntime) {
-    const inputFile = write("worker-input.json", nativeInput);
+    const framed = scientific?.transport === "framed-v2";
+    const inputFile = path.join(root, "worker-input.json");
+    if (framed) fs.writeFileSync(inputFile, encodeFramedInput(nativeInput), { flag: "wx" });
+    else write("worker-input.json", nativeInput);
+    if (scientific?.large_revision_history)
+      assert.ok(fs.statSync(inputFile).size > 64 * 1024 * 1024);
     const nativeReport = path.join(root, "reviewed-worker-report.json");
     const result = originalSpawn(
       workerRuntime.executable.path,
@@ -407,21 +459,31 @@ export async function verifyGuardedUpdate(
       { cwd: root, encoding: "utf8", env: { PATH: process.env.PATH } },
     );
     assert.equal(result.status, 0, result.stderr || result.stdout);
-    const report = object(JSON.parse(fs.readFileSync(nativeReport, "utf8")));
+    const content = fs.readFileSync(nativeReport, "utf8");
+    const lines = framed ? content.trimEnd().split("\n") : [content];
+    assert.equal(lines.length, framed ? 4 : 1);
+    const report = object(JSON.parse(lines[0]));
+    if (framed)
+      assert.equal(
+        report.payload_sha256,
+        createHash("sha256")
+          .update(content.slice(lines[0].length + 1))
+          .digest("hex"),
+      );
     reviewedNativeReport = report;
     assert.equal(
       object(report.scope).frozen_selection_contract,
       "worker.provider-impact.frozen-census.v1",
     );
-    const after = object(report.after);
+    const after = object(framed ? JSON.parse(lines[3]) : report.after);
     assert.equal((after.effective_processes as Json[]).length, 2);
     assert.equal((after.flow_axis as Json[]).length, 2);
     assert.equal(new Set((after.reference_ports as Json[]).map((port) => port.flow_id)).size, 2);
     assert.equal((after.provider_decisions as Json[]).length, 1);
     assert.equal((after.provider_decisions as Json[])[0].candidate_provider_count, 1);
     assert.equal((after.provider_decisions as Json[])[0].decision_kind, "unique_provider");
-    assert.deepEqual(object(object(report.after).readiness).blockers, []);
-    assert.deepEqual(object(report.after).unresolved_balances, []);
+    assert.deepEqual(object(after.readiness).blockers, []);
+    assert.deepEqual(after.unresolved_balances, []);
     const source = write("measurement.json", {
       observation:
         "Synthetic laboratory measurement revises both input consumption and product output from 1 kg to 1.2 kg per functional unit. The declared product amount is 1.2 kg of synthetic product.",
@@ -475,7 +537,9 @@ export async function verifyGuardedUpdate(
     });
     const ref = (file: string) => ({ file: fs.realpathSync(file), sha256: digestFile(file) });
     scientificDescriptor = write("scientific-repair.json", {
-      schema: "tiangong-foundry.scientific-repair.v1",
+      schema: framed
+        ? "tiangong-foundry.scientific-repair.v2"
+        : "tiangong-foundry.scientific-repair.v1",
       author_id: actorId,
       worker_input: ref(inputFile),
       worker_report: ref(nativeReport),
@@ -730,6 +794,7 @@ export async function verifyGuardedUpdate(
       readback_only_after_lost_response: true,
       postwrite_peer_drift_rejected: true,
       worker_scope: reviewedNativeReport!.scope,
+      worker_report_schema: reviewedNativeReport!.schema_version,
       gate_artifacts: (object(prepared.evidence).files as Json[]).filter((file) =>
         /schema|curation-gate-report|process-qa-report/u.test(String(file.role)),
       ),

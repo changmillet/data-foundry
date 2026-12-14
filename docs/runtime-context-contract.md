@@ -45,9 +45,9 @@ related:
   - docs/task-authorization-contract.md
   - docs/public-runtime-contract.md
   - docs/package-distribution-contract.md
-lastReviewedAt: 2026-12-12
-lastReviewedCommit: 7b46af3db84d539d36205a640d2d5bf4778d0b51
-lastReviewedNote: "Foundry #380 follow-up: reviewed two source-bound Linux timing scenarios, normalized worst-case scheduling and held-out evidence. Original macOS/Windows policies, complete source/runtime qualification, ownership, task/credential gates and no-publish-replay boundaries remain unchanged."
+lastReviewedAt: 2026-12-14
+lastReviewedCommit: a3bbd72cbd23b16b7af25cff583614b836e25bcb
+lastReviewedNote: "Foundry #392 reviewed scientific repair. Recorded selected-file streaming, native raw output verification and reuse."
 ---
 
 # Runtime context
@@ -118,6 +118,8 @@ Task artifacts are written only under the selected `taskRoot`; state and cache h
 The Task store can capture already generated stage outputs without rewriting their bytes. Its private transaction capability verifies current writer/runtime/source/input bindings before, between and after the fresh output reads, then records the complete matching batch. Completed-receipt publication rechecks these bindings after the callback returns. Content writers retain their per-write checks. This adds no public entry, environment trust, business permission or cross-operation proof cache; the sampling boundary is documented in [the Task contract](foundry-task-contracts.md#local-operation-plans-and-receipts).
 
 The default in-memory data-read bound is 64 MiB; native/streaming stages must declare and enforce their own larger-input protocol instead of silently loading unbounded payloads. Cache contents and layout records are not write or replay authority.
+
+The two selected Worker files in [scientific repair v2](public-runtime-contract.md#scientific-process-repair) use bounded streaming. Each scan verifies the registered regular file, size and full digest before accepting observations. Only the typed inventory is assembled. Report payloads pass through the digest without a whole-file string or JSON tree. The independently recomputed native file lives in the private temporary runtime directory and is removed after comparison. The complete reviewed report remains a required task input.
 
 ## Facade state and downstream integration
 

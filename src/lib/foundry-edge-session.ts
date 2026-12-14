@@ -25,15 +25,23 @@ export function foundryEdgeProjectOrigin(value: string): string {
   return url.origin;
 }
 
+export const censusPageLimit = 8 * 1024 * 1024;
+
+export class CensusPageTooLarge extends FoundryContextError {
+  readonly observedBytes: number;
+  constructor(bytes: number) {
+    super("repair_census_read_invalid", "Repair census page exceeds 8 MiB.");
+    this.observedBytes = bytes;
+  }
+}
+
 async function readCensusPageBody(response: Response): Promise<string> {
-  const limit = 8 * 1024 * 1024;
-  const tooLarge = () =>
-    new FoundryContextError("repair_census_read_invalid", "Repair census page exceeds 8 MiB.");
+  const limit = censusPageLimit;
   if (!response.body)
     throw new FoundryContextError("repair_census_read_invalid", "Repair census page is empty.");
   if (Number(response.headers.get("content-length")) > limit) {
     await response.body.cancel();
-    throw tooLarge();
+    throw new CensusPageTooLarge(0);
   }
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -43,7 +51,7 @@ async function readCensusPageBody(response: Response): Promise<string> {
       const { done, value } = await reader.read();
       if (done) break;
       length += value.byteLength;
-      if (length > limit) throw tooLarge();
+      if (length > limit) throw new CensusPageTooLarge(length);
       chunks.push(value);
     }
   } finally {
@@ -159,7 +167,7 @@ export async function createFoundryEdgeActor(
         (input.state !== undefined && input.state !== 0 && input.state !== 100) ||
         (input.state === 0 && input.owner !== current.receipt.identity.user_id) ||
         (input.id === undefined && input.state === undefined) ||
-        (input.version !== undefined && input.id === undefined)
+        (input.version !== undefined && input.id === undefined && input.ids === undefined)
       )
         throw new FoundryContextError(
           "repair_census_query_invalid",
@@ -168,11 +176,13 @@ export async function createFoundryEdgeActor(
       const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
       if (
         (input.owner !== undefined && !uuid.test(input.owner)) ||
+        (input.version !== undefined &&
+          (typeof input.version !== "string" ||
+            !/^[0-9]{2}\.[0-9]{2}\.[0-9]{3}$/u.test(input.version))) ||
         (input.id !== undefined &&
           (!uuid.test(input.id) ||
-            (input.version === undefined
-              ? input.table !== "flows" || input.state === undefined
-              : !/^[0-9]{2}\.[0-9]{2}\.[0-9]{3}$/u.test(input.version))))
+            (input.version === undefined &&
+              (input.table !== "flows" || input.state === undefined))))
       )
         throw new FoundryContextError(
           "repair_census_query_invalid",
@@ -186,7 +196,8 @@ export async function createFoundryEdgeActor(
             new Set(input.ids).size !== input.ids.length ||
             input.ids.some((id) => !uuid.test(id)) ||
             input.id !== undefined ||
-            input.version !== undefined ||
+            (input.version !== undefined &&
+              (input.table !== "flows" || input.projection !== undefined)) ||
             input.state === undefined)) ||
         (input.projection !== undefined &&
           (input.projection !== "dependencies" ||

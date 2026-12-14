@@ -18,7 +18,10 @@ import {
   type FoundryInputFact,
   type FoundryRuntimeContext,
 } from "./foundry-runtime-context.ts";
-import { assertScientificRepairDiagnosticReport } from "./foundry-scientific-repair.ts";
+import {
+  assertScientificRepairDiagnosticReport,
+  readScientificWorkerInput,
+} from "./foundry-scientific-repair.ts";
 import { readTaskJson } from "./foundry-task-io.ts";
 import type { ArtifactEntry } from "./foundry-task-types.ts";
 import { readWorkflowArtifact, workflowObject } from "./foundry-workflow-state.ts";
@@ -165,6 +168,7 @@ export function resolveRepairScope(context: FoundryRuntimeContext): RepairScopeS
             descriptorFile: resolveFoundryInputPath(context, selection.scientific),
             actorId: context.actorId!,
             selectedFiles: context.inputs.map((input) => input.path),
+            selectedFacts: context.inputs,
             excludedRuntimeRoots: [
               context.workspaceRoot,
               context.cacheRoot,
@@ -362,12 +366,15 @@ export function readFoundryRepairPreparation(
       const before = artifact("edge-before.json");
       const rules = readEdgeRepairValidation(typed, expected);
       if (currentScope.scope.scientific) {
+        const scientific = currentScope.scope.scientific;
+        const indexed = scientific.framed?.summary ?? scientific.worker_report;
         const native = verified.get("science:provider-impact-report.json");
         const census = verified.get("science:census/proof.json");
         if (
           !native ||
           !census ||
-          native.sha256 !== currentScope.scope.scientific.worker_report.sha256 ||
+          native.sha256 !== indexed.sha256 ||
+          native.bytes !== indexed.bytes ||
           Object.values(rules).some((ruleValue) => !ruleValue)
         )
           failRepair(
@@ -380,19 +387,19 @@ export function readFoundryRepairPreparation(
           currentScope.scope.scientific,
         );
         const gates = workflowObject(report.scientific_gates);
-        const workerInput = JSON.parse(
-          readFoundryInput(
-            context,
-            currentScope.scope.scientific.worker_input.path,
-            MAX_REPAIR_REPORT_BYTES,
-          ).toString("utf8"),
-        );
+        const invalidBinding = scientific.framed
+          ? proof.input_digest_kind !== "framed-v2-bytes" ||
+            proof.input_object_sha256 !== scientific.worker_input.sha256 ||
+            proof.baseline_sha256 !== scientific.framed.baseline_sha256
+          : proof.input_digest_kind !== undefined ||
+            proof.input_object_sha256 !==
+              sha256Json(readScientificWorkerInput(context, scientific));
         if (
           proof.schema !== "tiangong-foundry.repair-census.v1" ||
           proof.status !== "verified" ||
           proof.actor_user_id !== context.accountIntent!.userId ||
           proof.project_ref !== context.accountIntent!.projectRef ||
-          proof.input_object_sha256 !== sha256Json(workerInput) ||
+          invalidBinding ||
           proof.observation_phase !== "before" ||
           proof.double_scan !== true ||
           proof.transaction_snapshot !== false

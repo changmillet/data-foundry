@@ -29,13 +29,13 @@ checkPaths:
   - test/unit/task-authorization.test.mts
   - test/unit/task-profile-authority.test.mts
   - test/scenarios/foundry-execution-admission.test.mts
-lastReviewedAt: 2026-12-07
-lastReviewedCommit: 221c53d1c63d4e18b6f78eb66f47f7f422828f9a
+lastReviewedAt: 2026-12-14
+lastReviewedCommit: a3bbd72cbd23b16b7af25cff583614b836e25bcb
 related:
   - docs/architecture.md
   - docs/safety-policy.md
   - docs/foundry-task-contracts.md
-lastReviewedNote: "Foundry #361: reviewed replacing inline path containment in foundry-execution-admission.ts with shared inside(); task authorization bindings, execution admission, and no-replay boundaries remain unchanged."
+lastReviewedNote: "Foundry #392 reviewed scientific repair. The v2 transport preserves the independent reviewer, approval and consumed-attempt recovery requirements."
 ---
 
 # Task authorization

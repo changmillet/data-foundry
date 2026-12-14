@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { FoundryContextError } from "./foundry-runtime-context.ts";
+import { FoundryContextError, type FoundryInputFact } from "./foundry-runtime-context.ts";
 import { sha256Json, sha256Text } from "./identity-preflight-proof.ts";
 import { datasetIdentity } from "./import-curation/internal/dataset-payload.ts";
 import { readRows } from "./import-curation/internal/runtime-io.ts";
@@ -352,6 +352,7 @@ export function readFoundryRepairScope(input: {
     descriptorFile: string;
     actorId: string;
     selectedFiles: readonly string[];
+    selectedFacts?: readonly FoundryInputFact[];
     excludedRuntimeRoots: readonly string[];
     read: (file: string) => Buffer;
   };
