@@ -80,6 +80,24 @@ and counts before attributing any discrepancy or proposing changes.
 - `c1_stage_c_audit_and_parity.py`: Read-only post-upgrade `D1`–`D9` fusion quality assessment and live DB vs. openLCA `09.0` parity verification.
 - `c2_build_stage_c_deliverables.py`: Generates `USLCI-融合质量评估报告-v1` (Markdown + Excel) and `issue-ledger.csv`.
 
+### Reading Stage C benchmark evidence
+
+Keep each openLCA export with the original merged process files. C1 checks
+the unique reference exchange, flow, amount and unit. It retains every
+benchmark row, including failed and unmatched rows, and records eligibility
+per metric. A missing required IPCC observation prevents complete acceptance.
+Keep the original Worker comparison on its separate per-unit basis.
+
+Ratios use finite signed denominators whose magnitude exceeds 1e-12.
+The detail distinguishes explicit zero, small nonzero, missing, invalid and
+unlisted sparse inventory fields. A2 omits unobserved LCI keys from its sparse
+dictionary. A blank exported CO2 field cannot establish a measured zero.
+A zero numerator with an eligible denominator gives a valid zero ratio.
+
+Generate C1 and C2 in the same new workspace. C2 requires the matching
+detail digest, status counts and denominators. Regenerate an old report from
+its retained input files before using it in a new comparison.
+
 ### Stage D — T4 Full-Database Chinese (`zh`) Localization (`tiangong-lca/foundry#349`)
 
 - `zh_p1_snapshot_and_profile.py`: Strictly read-only live snapshot (`PASS_ZERO_USLCI_MUTATIONS`), TianGong `st=100` bilingual glossary extraction, exact `(table, id, version)` active scope freeze (`6,234` rows across all 6 tables), and `134` `en`-only `st=100` flow reference inventory.
