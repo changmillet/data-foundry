@@ -143,6 +143,7 @@ export function createBundleSampleUtils({
     flowNameParts,
     collectSourceTracePayloads,
     sourceTraceAttribute,
+    processVolumeAttribute,
     sourceTraceLocationCode,
     sourceTraceChildText,
     processSourceClassificationSummary,
@@ -276,36 +277,33 @@ export function createBundleSampleUtils({
     return normalized;
   }
 
-  function textItem(value: unknown): JsonRecord | null {
-    if (value && typeof value === "object" && !Array.isArray(value)) {
-      const record = value as JsonRecord;
-      return typeof record["#text"] === "string" ? record : null;
-    }
-    if (Array.isArray(value)) {
-      return (
-        value.find(
-          (item) => item && typeof item === "object" && typeof item["#text"] === "string",
-        ) ?? null
-      );
-    }
-    return null;
+  function missingAnnualTarget(value: unknown): JsonRecord | null {
+    const entry = Array.isArray(value) && value.length === 1 ? value[0] : value;
+    if (!isJsonRecord(entry) || entry["@xml:lang"] !== "en") return null;
+    const text = entry["#text"];
+    if (typeof text !== "string") return null;
+    return /^(?:not declared in source package[.]?|not specified[.]?)?$/iu.test(text.trim())
+      ? entry
+      : null;
   }
 
-  function productionVolumeToAnnualText(value: unknown): string | null {
-    const text = asText(value);
-    if (!text) return null;
-    let match = text.match(
-      /^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?)\s+(.+?)\s+per\s+year\b/iu,
-    );
-    if (!match) {
-      match = text.match(
-        /([+-]?(?:\d[\d'.,]*(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?)\s+([^\s,.;()]+)\s*\/\s*(?:year|yr|a)\b/iu,
+  function productionVolumeToAnnualText(text: string | null): string | null {
+    if (!text || text.length > 500) return null;
+    // Match the whole observation. Keep the existing three-digit grouping convention,
+    // but never turn a decimal comma, a second quantity or a trailing note into a scalar.
+    const match =
+      /^([+-]?(?:(?:[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d{0,2}(?:'\d{3})+|\d+)(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?)\s+([\p{L}°][\p{L}\p{N}]*(?:[.·^_-][\p{L}\p{N}]+)*)(?:\s*\/\s*(?:year|yr|a)|\s+per\s+year)$/iu.exec(
+        text,
       );
-    }
     if (!match) return null;
     const amount = match[1].replace(/[',]/gu, "");
-    const unit = match[2].replace(/[.。]\s*$/u, "").trim();
-    return `${amount} ${unit}/year`;
+    const unit = match[2];
+    if (/^missing-data-sentinel$/iu.test(unit)) return null;
+    const numeric = Number(amount);
+    if (!Number.isFinite(numeric) || (numeric === 0 && /[1-9]/u.test(amount.split(/[Ee]/u)[0])))
+      return null;
+    const candidate = `${amount} ${unit}/year`;
+    return candidate.length <= 500 ? candidate : null;
   }
 
   function sourceTraceYear(sourceTraces: JsonRecord[]): number | null {
@@ -345,24 +343,30 @@ export function createBundleSampleUtils({
       : null;
     if (!dataSources) return;
 
-    const annualText = textItem(dataSources.annualSupplyOrProductionVolume);
-    if (!annualText) return;
-    const current = asText(annualText["#text"]);
-    if (
-      !current ||
-      current.toLowerCase().includes("not declared in source package") ||
-      !/(?:\/\s*(?:year|yr|a)\b|\bper\s+(?:year|annum)\b|\/\s*年|每年|年度|年供应|年产)/iu.test(
-        current,
-      )
-    ) {
-      const repaired = productionVolumeToAnnualText(
-        sourceTraceAttribute(sourceTraces, "productionVolume"),
-      );
-      if (repaired) {
-        annualText["#text"] = repaired;
-        stats.annual_supply_repairs += 1;
-      }
+    const target = missingAnnualTarget(dataSources.annualSupplyOrProductionVolume);
+    if (!target) return;
+    const info = asJsonRecord(processInformation.dataSetInformation);
+    const repaired = productionVolumeToAnnualText(processVolumeAttribute(info));
+    if (repaired !== null) {
+      target["#text"] = repaired;
+      stats.annual_supply_repairs += 1;
     }
+  }
+
+  function sanitizeText(
+    text: string,
+    fields: Array<string | number>,
+    stats: MutableStats,
+  ): unknown {
+    // Generic placeholder normalization uses substring matches that can erase a real note.
+    if (
+      fields[0] === "processDataSet" &&
+      fields[1] === "modellingAndValidation" &&
+      fields[2] === "dataSourcesTreatmentAndRepresentativeness" &&
+      fields[3] === "annualSupplyOrProductionVolume"
+    )
+      return text;
+    return normalizeTimestampText(sanitizePlaceholderText(text, fields, stats), fields, stats);
   }
 
   function sanitizeImportContent(
@@ -377,11 +381,7 @@ export function createBundleSampleUtils({
       for (let index = value.length - 1; index >= 0; index -= 1) {
         const child = value[index];
         if (typeof child === "string") {
-          value[index] = normalizeTimestampText(
-            sanitizePlaceholderText(child, [...pathSegments, index], stats),
-            [...pathSegments, index],
-            stats,
-          );
+          value[index] = sanitizeText(child, [...pathSegments, index], stats);
         } else if (
           sanitizeImportContent(child, stats, traceRows, context, [...pathSegments, index])
         ) {
@@ -412,11 +412,7 @@ export function createBundleSampleUtils({
     for (const [key, child] of Object.entries(record)) {
       const childPath = [...pathSegments, key];
       if (typeof child === "string") {
-        record[key] = normalizeTimestampText(
-          sanitizePlaceholderText(child, childPath, stats),
-          childPath,
-          stats,
-        );
+        record[key] = sanitizeText(child, childPath, stats);
         continue;
       }
       if (typeof child === "number" && key === "common:referenceYear" && child === 9999) {

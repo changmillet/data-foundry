@@ -32,9 +32,9 @@ checkPaths:
   - .oxlintrc.json
   - prettier.config.ts
   - tsconfig*.json
-lastReviewedAt: 2026-12-14
-lastReviewedCommit: a3bbd72cbd23b16b7af25cff583614b836e25bcb
-lastReviewedNote: "Foundry #392 reviewed scientific repair. The same scientific owner and task authorization cover bounded framed Worker evidence."
+lastReviewedAt: 2026-12-15
+lastReviewedCommit: dee9ad43dec39a0f68a0c003770d29b250364d9b
+lastReviewedNote: "Foundry #408. Bundle sampling preserves real annual text. Missing evidence still requires cleanup and downstream validation."
 ---
 
 # AGENTS.md - TianGong LCA Data Foundry

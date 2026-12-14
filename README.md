@@ -28,9 +28,9 @@ checkPaths:
   - docs/package-distribution-contract.md
   - specs/import-profiles.json
   - test/unit/zero-javascript-ratchet.test.mts
-lastReviewedAt: 2026-12-14
-lastReviewedCommit: a3bbd72cbd23b16b7af25cff583614b836e25bcb
-lastReviewedNote: "Foundry #392 reviewed scientific repair. The existing scientific selection and user commands cover both transports."
+lastReviewedAt: 2026-12-15
+lastReviewedCommit: dee9ad43dec39a0f68a0c003770d29b250364d9b
+lastReviewedNote: "Foundry #408. Documented exact annual source and missing-target requirements for Process samples."
 ---
 
 # TianGong LCA Data Foundry
@@ -232,6 +232,8 @@ node src/dev-cli.ts dataset-process-scope-run \
 ```
 
 `dataset-library-decisions-apply` writes `<run-dir>/library-resolution/blocked-scope-report.json` every time it evaluates scope closure. `dataset-process-scope-run` writes `<run-dir>/process-scope-run/blocked-scope-report.json` for runner-level deferrals such as non-ready scopes.
+
+During `dataset-bundle-sample-rows`, a missing English annual field can be filled only from one complete, explicitly annual quantity on the Process trace. The target must be a single English text item, optionally wrapped in a one-element array. The sampler preserves real observations, other languages and compound or annotated statements for review. It does not derive a period from a reference year, promote an exchange quantity or concatenate alternatives. An existing three-digit grouping convention accepts `1,234 kg/year`. Ambiguous punctuation such as `1,5 kg/year` cannot authorize a repair. A sample still needs the ordinary cleanup, validation and authoring gates.
 
 `annualSupplyOrProductionVolume` remains a required process field. Foundry preserves real evidence — a single object or a language array — byte-semantically and in original element order, and never invents a quantity from a reference flow or a default unit. When source data does not provide it, deterministic cleanup normalizes the field to the supported empty array `[]` and records a row-level evidence gap in `annual_supply_evidence_gaps` rather than AI trace deferral; the historical `9999 missing-data-sentinel/year` value survives only as a read-only recognition marker for rows written by earlier rounds. Downstream schema, authoring, curation, and write gates own rejecting or repairing what cleanup leaves non-importable.
 

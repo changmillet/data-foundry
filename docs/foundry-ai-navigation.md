@@ -26,9 +26,9 @@ checkPaths:
   - specs/module-budgets.json
   - specs/import-profiles.json
   - test/README.md
-lastReviewedAt: 2026-12-14
-lastReviewedCommit: a3bbd72cbd23b16b7af25cff583614b836e25bcb
-lastReviewedNote: "Foundry #392 reviewed scientific repair. Added a route to the bounded provider-impact input reader and double census."
+lastReviewedAt: 2026-12-15
+lastReviewedCommit: dee9ad43dec39a0f68a0c003770d29b250364d9b
+lastReviewedNote: "Foundry #408. Located the annual recovery and source-context boundaries in bundle sampling."
 ---
 
 # Foundry AI Navigation
@@ -78,6 +78,8 @@ The checked source of truth for command ownership is `src/lib/foundry-command-me
 - key tests
 
 `test/unit/foundry-command-metadata.test.mts` enforces that the metadata covers all registered commands, that public commands remain reachable within two jumps from `src/dev-cli.ts`, and that commit handoff metadata advertises the authoritative CommandSpec and final-row artifact evidence.
+
+For annual quantities in Process bundle samples, inspect `src/lib/bundle-source-context.ts` for the unique Process observation and `src/lib/bundle-sample-utils.ts` for whole-field parsing and language preservation. The regression suite is `test/unit/bundle-sample-utils-contract.test.mts`. Descriptive first-match lookup cannot establish numerical evidence.
 
 The incremental lane is owned by `src/commands/incremental-change-set.ts`, with its authoritative artifact and activation boundary in `docs/incremental-change-set-contract.md`. It composes Foundry-owned task evidence and stops before the CLI-owned mutation boundary. The related typed algorithm owners are `authoring-plan.ts` for row/task planning, `bundle-sample-rows.ts` for deterministic representative sampling, and `topology-convergence.ts` for occurrence-aware F/P/D convergence; each remains behind the same registered command and write-authority contract.
 

@@ -44,9 +44,9 @@ checkPaths:
   - test/commands/bafu-*.test.mts
   - package.json
   - pnpm-lock.yaml
-lastReviewedAt: 2026-12-07
-lastReviewedCommit: 3643d8b8455569bfe34b3e5b27c039f20af2eba3
-lastReviewedNote: "Foundry #359: reviewed Tier-2 hardening across retention/prune boundary checks, post-batch shared-context-cache eviction under the CLI batch lock, per-instance library batch runtime isolation with strategy-bound rerun commands, UTF-8/spawn-error-safe stage execution, and parallel identity preflight dry-run/headless/dedupe fixes; orchestration ownership, module budgets, zero-cycle invariants, and public CLI boundaries remain unchanged."
+lastReviewedAt: 2026-12-15
+lastReviewedCommit: dee9ad43dec39a0f68a0c003770d29b250364d9b
+lastReviewedNote: "Foundry #408. The Process trace owns the observation while sampling owns target eligibility. Existing command, output and task boundaries are unchanged."
 related:
   - https://github.com/tiangong-lca/data-foundry/issues/70
   - https://github.com/tiangong-lca/tiangong-cli/issues/232

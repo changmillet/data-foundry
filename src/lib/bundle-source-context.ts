@@ -92,6 +92,31 @@ export function createBundleSourceContextUtils({ asText }: { asText: (value: unk
     return null;
   }
 
+  // Unlike descriptive fields, an annual quantity cannot use a first-match lookup.
+  function processVolumeAttribute(info: JsonRecord): string | null {
+    const trace = nestedValue(info, "common:other", "tidasimport:sourceTrace");
+    if (!isJsonRecord(trace)) return null;
+    const payload = trace.payload ?? trace;
+    if (!isJsonRecord(payload)) return null;
+    const observations: unknown[] = [];
+    walkSourceTraceNode(payload, (node) => {
+      const scoped =
+        node.name === "representativeness" || (node === payload && node.name === undefined);
+      // Native XML traces store an attribute map. Older traces use name/value pairs.
+      const attributes = node.attributes;
+      if (isJsonRecord(attributes) && Object.hasOwn(attributes, "productionVolume")) {
+        observations.push(scoped ? attributes.productionVolume : null);
+      } else if (Array.isArray(attributes)) {
+        for (const item of attributes) {
+          if (!isJsonRecord(item) || item.name !== "productionVolume") continue;
+          observations.push(scoped ? item.value : null);
+        }
+      }
+    });
+    const [value] = observations;
+    return observations.length === 1 && typeof value === "string" ? value.trim() : null;
+  }
+
   function sourceTraceLocationCode(sourceTraces: readonly unknown[]): string | null {
     const location = sourceTraceAttribute(sourceTraces, "location");
     return isLikelyLocationCodeText(location) ? location : null;
@@ -149,6 +174,7 @@ export function createBundleSourceContextUtils({ asText }: { asText: (value: unk
     flowNameParts,
     collectSourceTracePayloads,
     sourceTraceAttribute,
+    processVolumeAttribute,
     sourceTraceLocationCode,
     sourceTraceChildText,
     processSourceClassificationSummary,

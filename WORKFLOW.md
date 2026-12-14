@@ -46,9 +46,9 @@ policy:
   require_dry_run_before_remote_write: true
   required_multilang_english_before_write: true
   preserve_source_language_variants: true
-lastReviewedAt: 2026-12-14
-lastReviewedCommit: a3bbd72cbd23b16b7af25cff583614b836e25bcb
-lastReviewedNote: "Foundry #392 reviewed scientific repair. A framed input still requires the original review, task scope, runtime trust and write decision."
+lastReviewedAt: 2026-12-15
+lastReviewedCommit: dee9ad43dec39a0f68a0c003770d29b250364d9b
+lastReviewedNote: "Foundry #408. Separate the narrow trace recovery from prewrite normalization and evidence review."
 ---
 
 You are working on a TianGong LCA data import task.
@@ -248,6 +248,8 @@ node src/dev-cli.ts dataset-curation-cleanup \
 ```
 
 Use `--source-rows-file` for process scopes when the import source row may itself be output-only. Cleanup may generate deterministic `tiangongfoundry:sourceExchangeCompleteness` proof only if the source row is output-only and the final row preserves the non-flow-reference exchange signature.
+
+Review the captured Process trace if the annual quantity remains unspecified after sampling. Preserve the complete source, unit, time basis and any qualifiers. The sampling repair counter records only a successful fill of an unambiguous English placeholder. Treat a skipped fill as a request to examine the evidence under the existing cleanup rules.
 
 Cleanup validates every targeted `common:timeStamp` / `common:dateOfLastRevision` before applying any transform. Accepted values have full seconds and `Z` or an existing-compatible `±HH:MM` offset; Gregorian date, clock, and offset components must round-trip exactly. UTC normalization preserves exact source bytes when conversion would leave the four-digit year grammar. Partial dates, missing timezone, sentinels, non-strings, or impossible components produce `blocked_invalid_datetime_metadata`, a nonzero CLI exit, ordered blocker evidence, and no cleaned rows. A blocked rerun never removes a pre-existing artifact. A retained default output adds `stale_cleanup_artifact_not_invalidated`; explicit outputs stay untouched and are not referenced by the blocked report. Do not consume `files.cleaned_rows` unless status is `completed`, blockers are empty, and the path is non-null. Post-authoring finalize runs parent cleanup before nested source/contact support finalization; on failure it preserves and reports every stale downstream artifact, writes the blocked import ledger, and may not run identity preflight, queue, schema, QA, location audit, dry-run, mutation manifest, or handoff. Repair into a new output path or archive stale evidence deliberately outside the blocked command.
 
