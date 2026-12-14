@@ -48,6 +48,16 @@ pairing requires a fresh checkpoint. Within one flow revision the existing
 first-process convention still applies. A locally translated label provides
 no authorization to update the public flow or its canonical name.
 
+### Semantic review evidence
+
+The assembly report identifies all five uncompressed snapshots by digest.
+Semantic sampling includes each record version and the exact paired flow.
+A batch requires one review per submitted kind, ID and version with scores
+from 1 to 5 and a recognized verdict. Report generation rechecks the sample,
+reviews and assembled content before displaying scores. Legacy or inconsistent
+evidence remains unverified. A matched report can still contain defects.
+It grants no approval for a publication or database change.
+
 ## Ownership & Boundaries
 
 - Follows the `reports/bafu-import/` Python reporting precedent in `foundry`.

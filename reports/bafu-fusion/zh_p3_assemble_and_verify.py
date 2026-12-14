@@ -57,6 +57,7 @@ for p in (
         sys.path.insert(0, p)
 
 import _db  # noqa: E402
+import zh_review  # noqa: E402
 import zh_flow_evidence as evidence  # noqa: E402
 import content_hygiene as ch  # noqa: E402
 import validate_tidas_documents as vtd  # noqa: E402
@@ -642,6 +643,7 @@ def main() -> int:
         # Save assembled payloads
         save_gz(out_dir / f"{tbl}_zh.jsonl.gz", asm_list)
 
+    summary["assembly_sha256"] = zh_review.assembly_digest(out_dir)
     _db.write_json_atomic(qa_dir / "p3_verification_report.json", summary)
     if failure_records:
         with (qa_dir / "p3_failures.jsonl").open("w", encoding="utf-8") as fh:
