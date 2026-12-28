@@ -3,9 +3,10 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  foundryCiExecutionConcurrencyForPlatform,
   loadFoundryTestPlan,
   foundryPlatformTestShards,
-  foundryCiTestConcurrencyForPlatform,
+  parseFoundryCiWindowsShardCount,
 } from "./foundry-ci-plan.ts";
 import { foundryCiReporterUrl } from "./ci-test-reporter.ts";
 import { readFoundryReleaseGit as git } from "../release/foundry-release-contract.ts";
@@ -50,12 +51,13 @@ async function main(args: readonly string[]): Promise<void> {
       throw new Error("CI tests require the exact clean source checkout.");
   };
   cleanSource();
-  const plan = loadFoundryTestPlan(root);
+  const windowsShardCount = parseFoundryCiWindowsShardCount(process.env.FOUNDRY_CI_WINDOWS_SHARDS);
+  const plan = loadFoundryTestPlan(root, 4, { windowsShardCount });
   if (plan.planSha256 !== expectedPlan)
     throw new Error("CI test plan does not match its independently selected digest.");
   const platformId = `${process.platform}-${process.arch}`;
   const platformShards = foundryPlatformTestShards(plan, platformId);
-  const shardConcurrency = foundryCiTestConcurrencyForPlatform(platformId);
+  const shardConcurrency = foundryCiExecutionConcurrencyForPlatform(platformId);
   const shard = platformShards.find((candidate) => candidate.index === index);
   if (!shard?.files.length) throw new Error("CI test shard must not be empty.");
   if (!path.isAbsolute(args[7])) throw new Error(usage);
@@ -80,6 +82,7 @@ async function main(args: readonly string[]): Promise<void> {
   if (managedFeedback.root) environment[managedDiagnosticsEnvironment] = managedFeedback.root;
   delete environment.NODE_OPTIONS;
   delete environment.NODE_TEST_CONTEXT;
+  delete environment.FOUNDRY_CI_WINDOWS_SHARDS;
   const started = performance.now();
   let processSignal: NodeJS.Signals | null = null;
   const exitCode = await new Promise<number>((resolve, reject) => {
@@ -143,7 +146,7 @@ async function main(args: readonly string[]): Promise<void> {
     if (executed.size !== shard.files.length)
       errors.push("Test execution inventory differs from the selected shard.");
     cleanSource();
-    if (loadFoundryTestPlan(root).planSha256 !== expectedPlan)
+    if (loadFoundryTestPlan(root, 4, { windowsShardCount }).planSha256 !== expectedPlan)
       errors.push("Test inventory changed during execution.");
   } catch (error) {
     errors.push(error instanceof Error ? error.message : "Invalid test execution evidence.");
