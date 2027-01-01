@@ -1,8 +1,12 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { readCliSupportExport, type CliSupportExport } from "../lib/cli-support-export.ts";
-import type { TiangongLcaCliRuntimeCommand } from "../lib/foundry-runtime-utils.ts";
+import {
+  forEachNonEmptyLineSync,
+  type TiangongLcaCliRuntimeCommand,
+} from "../lib/foundry-runtime-utils.ts";
 import { defaultCanonicalFlowPropertyMappings } from "../lib/canonical-support-mappings.ts";
 
 type JsonRecord = Record<string, unknown>;
@@ -112,19 +116,6 @@ export function createSupportCacheCommands({
     return typeof value === "object" && value !== null && !Array.isArray(value)
       ? (value as JsonRecord)
       : {};
-  }
-
-  function readJsonLines(filePath: string): SupportTemplateRow[] {
-    const text = fs.readFileSync(filePath, "utf8").trim();
-    return text ? text.split(/\r?\n/u).map((line) => JSON.parse(line) as SupportTemplateRow) : [];
-  }
-
-  function writeJsonLines(filePath: string, rows: JsonRecord[]): void {
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    fs.writeFileSync(
-      filePath,
-      rows.map((row) => JSON.stringify(row)).join("\n") + (rows.length ? "\n" : ""),
-    );
   }
 
   function summarizeFlowPropertySupportRow(row: SupportDatabaseRow): JsonRecord {
@@ -463,37 +454,63 @@ export function createSupportCacheCommands({
     const mappingsPath = path.join(outDir, defaultMappingsFileName);
     const blockedPath = path.join(outDir, defaultBlockedFileName);
     const reportPath = path.join(outDir, defaultAutofillReportFileName);
-    const templateRows = readJsonLines(templatePath);
     const cache = readJson(cachePath);
     const index = buildCanonicalSupportIndex(cache);
-    const mappedRows: JsonRecord[] = [];
-    const blockedRows: Array<SupportTemplateRow & JsonRecord> = [];
+    let templateRowCount = 0;
+    let mappedRowCount = 0;
+    let blockedRowCount = 0;
+    const blockedSample: Array<SupportTemplateRow & JsonRecord> = [];
     const mappedUnits = new Set<string>();
     const blockedUnits = new Set<string>();
 
-    for (const row of templateRows) {
-      const result = mapSupportRow(row, index);
-      if (result.mapped) {
-        mappedRows.push(result.mapped);
-        mappedUnits.add(result.unit);
-      } else {
-        blockedRows.push(result.blocked);
-        blockedUnits.add(result.unit);
+    fs.mkdirSync(outDir, { recursive: true });
+    const token = randomUUID();
+    const mappingsTmp = `${mappingsPath}.${token}.tmp`;
+    const blockedTmp = `${blockedPath}.${token}.tmp`;
+    const mappingsFd = fs.openSync(mappingsTmp, "w");
+    const blockedFd = fs.openSync(blockedTmp, "w");
+    let closed = false;
+    try {
+      forEachNonEmptyLineSync(templatePath, (line) => {
+        const row = JSON.parse(line) as SupportTemplateRow;
+        templateRowCount += 1;
+        const result = mapSupportRow(row, index);
+        if (result.mapped) {
+          fs.writeSync(mappingsFd, `${JSON.stringify(result.mapped)}\n`);
+          mappedRowCount += 1;
+          mappedUnits.add(result.unit);
+        } else {
+          fs.writeSync(blockedFd, `${JSON.stringify(result.blocked)}\n`);
+          blockedRowCount += 1;
+          if (blockedSample.length < 20) blockedSample.push(result.blocked);
+          blockedUnits.add(result.unit);
+        }
+      });
+      fs.closeSync(mappingsFd);
+      fs.closeSync(blockedFd);
+      closed = true;
+      fs.renameSync(mappingsTmp, mappingsPath);
+      fs.renameSync(blockedTmp, blockedPath);
+    } catch (error) {
+      if (!closed) {
+        fs.closeSync(mappingsFd);
+        fs.closeSync(blockedFd);
       }
+      fs.rmSync(mappingsTmp, { force: true });
+      fs.rmSync(blockedTmp, { force: true });
+      throw error;
     }
 
-    writeJsonLines(mappingsPath, mappedRows);
-    writeJsonLines(blockedPath, blockedRows);
     const report = {
       schema_version: 1,
       generated_at_utc: nowIso(),
-      status: blockedRows.length ? "completed_with_manual_blocks" : "completed",
+      status: blockedRowCount ? "completed_with_manual_blocks" : "completed",
       command: "dataset-canonical-support-mappings-autofill",
       remote_write_mode: "read-only",
       counts: {
-        template_rows: templateRows.length,
-        mapped_rows: mappedRows.length,
-        blocked_rows: blockedRows.length,
+        template_rows: templateRowCount,
+        mapped_rows: mappedRowCount,
+        blocked_rows: blockedRowCount,
       },
       mapped_units: [...mappedUnits].sort(),
       blocked_units: [...blockedUnits].sort(),
@@ -504,7 +521,7 @@ export function createSupportCacheCommands({
         blocked: repoRelativePath(blockedPath),
         report: repoRelativePath(reportPath),
       },
-      blockers: blockedRows.slice(0, 20).map((row) => ({
+      blockers: blockedSample.map((row) => ({
         code: "unit_physical_dimension_not_proven",
         support_type: row.support_type,
         source_support_id: row.source_support_id,
