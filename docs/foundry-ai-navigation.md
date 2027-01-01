@@ -26,9 +26,9 @@ checkPaths:
   - specs/module-budgets.json
   - specs/import-profiles.json
   - test/README.md
-lastReviewedAt: 2026-12-26
-lastReviewedCommit: 262716a2371f0b83186f2dc4c3412f29f1be6f74
-lastReviewedNote: "Foundry: restore Windows O_APPEND rollback in attempt-ledger-io.ts by reopening without O_APPEND and verifying file identity before ftruncateSync; existing orchestration boundaries and contracts are unchanged."
+lastReviewedAt: 2027-01-01
+lastReviewedCommit: a8c7e382f0cb5b3f3365995ef83c2c392345dcdc
+lastReviewedNote: "Foundry: replace full-file JSONL reads in foundry-runtime-utils.ts and support-cache.ts with 64 KiB streaming line scanning and atomic temp-file writes; existing command routing and contracts are unchanged."
 ---
 
 # Foundry AI Navigation

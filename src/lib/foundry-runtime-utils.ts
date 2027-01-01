@@ -4,6 +4,47 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
+import { StringDecoder } from "node:string_decoder";
+
+export function forEachNonEmptyLineSync(
+  filePath: string,
+  onLine: (line: string, lineIndex: number) => void,
+): void {
+  const fd = fs.openSync(filePath, "r");
+  const buffer = Buffer.allocUnsafe(64 * 1024);
+  const decoder = new StringDecoder("utf8");
+  let carry = "";
+  let lineIndex = 0;
+  try {
+    while (true) {
+      const bytesRead = fs.readSync(fd, buffer, 0, buffer.length, null);
+      if (bytesRead === 0) break;
+      const text = carry + decoder.write(buffer.subarray(0, bytesRead));
+      let start = 0;
+      for (let i = 0; i < text.length; i += 1) {
+        if (text.charCodeAt(i) === 10) {
+          const raw =
+            i > start && text.charCodeAt(i - 1) === 13
+              ? text.slice(start, i - 1)
+              : text.slice(start, i);
+          const trimmed = raw.trim();
+          if (trimmed) {
+            onLine(trimmed, lineIndex);
+            lineIndex += 1;
+          }
+          start = i + 1;
+        }
+      }
+      carry = text.slice(start);
+    }
+    const tail = (carry + decoder.end()).trim();
+    if (tail) {
+      onLine(tail, lineIndex);
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+}
 import {
   runtimeEnvFilePolicyDisabled,
   runtimeEnvFilePolicyKey,
@@ -242,17 +283,15 @@ export function createFoundryRuntimeUtils({ parseScalar, repoRoot }: FoundryRunt
   }
 
   function readJsonLines<T = unknown>(filePath: string): T[] {
-    return readText(filePath)
-      .split(/\r?\n/u)
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .map((line, index) => {
-        try {
-          return JSON.parse(line) as T;
-        } catch (error) {
-          throw new Error(`Invalid JSONL at ${repoRelativePath(filePath)}:${index + 1}: ${error}`);
-        }
-      });
+    const rows: T[] = [];
+    forEachNonEmptyLineSync(filePath, (line, index) => {
+      try {
+        rows.push(JSON.parse(line) as T);
+      } catch (error) {
+        throw new Error(`Invalid JSONL at ${repoRelativePath(filePath)}:${index + 1}: ${error}`);
+      }
+    });
+    return rows;
   }
 
   function writeJson(filePath: string, value: unknown): void {
@@ -299,11 +338,11 @@ export function createFoundryRuntimeUtils({ parseScalar, repoRoot }: FoundryRunt
 
   function countRowsFile(filePath: string | null | undefined): number {
     if (!filePath || !fileExists(filePath)) return 0;
+    if (filePath.toLowerCase().endsWith(".jsonl")) {
+      return countJsonLinesFile(filePath);
+    }
     const text = readText(filePath);
     if (!text.trim()) return 0;
-    if (filePath.toLowerCase().endsWith(".jsonl")) {
-      return text.split(/\r?\n/u).filter((line) => line.trim()).length;
-    }
     const value = JSON.parse(text);
     if (Array.isArray(value)) return value.length;
     if (isRecord(value) && Array.isArray(value.rows)) return value.rows.length;
@@ -313,9 +352,11 @@ export function createFoundryRuntimeUtils({ parseScalar, repoRoot }: FoundryRunt
 
   function countJsonLinesFile(filePath: string | null | undefined): number {
     if (!filePath || !fileExists(filePath)) return 0;
-    return readText(filePath)
-      .split(/\r?\n/u)
-      .filter((line) => line.trim()).length;
+    let count = 0;
+    forEachNonEmptyLineSync(filePath, () => {
+      count += 1;
+    });
+    return count;
   }
 
   function readRowsFile<T = unknown>(filePath: string | null | undefined): T[] {

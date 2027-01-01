@@ -46,9 +46,9 @@ policy:
   require_dry_run_before_remote_write: true
   required_multilang_english_before_write: true
   preserve_source_language_variants: true
-lastReviewedAt: 2026-12-24
-lastReviewedCommit: 81a8e7bbc26ad41920c66bc04559b9aa9cc98976
-lastReviewedNote: "Reviewed dev-only pnpm overrides (glob 14.0.6, minimatch 11.0.10, semver@^7 7.8.6) resolving all remaining Dependabot advisories; control-plane, runtime, and distribution contracts remain unchanged."
+lastReviewedAt: 2027-01-02
+lastReviewedCommit: a8c7e382f0cb5b3f3365995ef83c2c392345dcdc
+lastReviewedNote: "Reviewed streaming 64 KiB JSONL helpers in foundry-runtime-utils.ts and atomic streaming support-cache autofill in support-cache.ts; control-plane, runtime, and distribution contracts remain unchanged."
 ---
 
 You are working on a TianGong LCA data import task.
